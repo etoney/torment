@@ -40,6 +40,7 @@ public:
     int getNumFactoryPresets() const;
     juce::StringArray getUserPresetNames() const;
     void refreshUserPresets();
+    void rescanUserPresets();                       // the same, but keeps the current preset selected if the list shifts
     bool userPresetExists (const juce::String& name) const;
     bool saveUserPreset (const juce::String& name);      // saves current settings, selects it
     bool deleteUserPreset (int programIndex);
@@ -49,6 +50,8 @@ public:
     juce::String raiseHell();
 
     // the STEP SEQUENCER's playhead (-1 while it's off), for the editor
+    std::atomic<float> outLevelL { 0.0f }, outLevelR { 0.0f };   // for the meters
+    std::atomic<int> editorWidth { 0 };                           // the window size you left it at (0 = not set yet), saved with the song
     int getCurrentStep() const { return engine.currentStep.load (std::memory_order_relaxed); }
 
 private:

@@ -4,8 +4,11 @@
 ===============================================================================
 
 Controls are listed top to bottom, left to right, the same way they're laid
-out on the plugin. Every sound source has its own LEVEL knob, so you can stack
+out on the plugin. Every sound source has its own LEVEL fader, so you can stack
 as many sources as you like.
+
+Drag the window's bottom-right corner to resize it. Your song remembers the
+size. Hover any control for a one-line explanation.
 
 Tip: double-click a value readout under a knob to type an exact number
 (e.g. "250 ms", "2.5 kHz", "40%").
@@ -14,7 +17,7 @@ Tip: double-click a value readout under a knob to type an exact number
 -------------------------------------------------------------------------------
 HEADER
 -------------------------------------------------------------------------------
-  PRESET MENU (top right)
+  PRESET MENU (with < and > to step through the presets)
       Loads one of the 46 factory sounds, or one of your own saved presets
       (listed under USER PRESETS). Each preset resets every knob to its
       default first, then applies its own settings. Factory presets leave
@@ -66,8 +69,8 @@ HEADER
           FROZEN ............ endless clean echoes and a vast room
           GLITCH ............ fast, stuttering chops and crushed bits
           DYING MACHINE ..... a slow, failing motor of wobble and ring
-      You never get the same character twice in a row, and the name burns
-      across the CASTLE DANGER badge for a few seconds.
+      You never get the same character twice in a row, and the name shows
+      above the sources for a few seconds.
 
       It's a STARTING POINT: every knob stays live afterwards.
         - Effects a roll leaves OFF have their amount knob at 0 with their
@@ -85,23 +88,32 @@ HEADER
       to replace it. Your presets appear in the menu under USER PRESETS and
       work in every project.
 
-  Bottom of the preset menu:
-      Delete current user preset ... removes the selected user preset
-                                     (factory presets can't be deleted).
-      Refresh preset list .......... picks up preset files you've added or
-                                     removed by hand.
-      Show presets folder .......... opens the folder where presets live:
+  OPEN ........ opens the folder where your presets live:
           Mac:     ~/Library/Application Support/Castle Danger/Torment/Presets
           Windows: %APPDATA%\Castle Danger\Torment\Presets
       (Same place Possessed keeps its presets. The Mac Library folder is
-      hidden: use "Show presets folder" or Finder > Go > Go to Folder.)
+      hidden: use OPEN or Finder > Go > Go to Folder.)
       Each preset is one ".dreadpreset" file. Copy them to back up your
-      sounds or share them with another computer.
+      sounds or share them with another computer. Files you add show up the
+      next time you open the menu.
+  DELETE ...... removes the preset you're on, if it's one you saved. It asks
+      first. Factory presets can't be deleted.
 
 
 -------------------------------------------------------------------------------
-ROW 1: SOUND SOURCES
+THE CREST
 -------------------------------------------------------------------------------
+The ring around the crest has one arc per sound source, and each arc fills up
+with that source's level. Click an arc to edit that source. The crest glows
+with the sound. The two MACROS, TORMENT and CRUSH, sit under it (see MACROS).
+
+-------------------------------------------------------------------------------
+THE SOURCES
+-------------------------------------------------------------------------------
+Eleven faders, one per sound source. 0% is off. Click a source's name to open
+its own knobs in the EDITING card below the crest. Double-click a fader to
+switch that source off.
+
 DRONE: the bed every Torment sound is built on
   TYPE MENU ... Picks the engine behind the drone (17 types, all synthesized,
                 no samples). The < and > buttons step through them so you can
@@ -198,7 +210,7 @@ TWISTED STRINGS: a bowed string section
                      whole section sags flat the longer you hold a chord.
   TIP: A slow ATTACK (0.3-1 s) lets the bows swell in.
 
-DEMENTED PIPE ORGAN
+PIPE ORGAN: a demented church organ
   LEVEL ....... Volume of the organ.
   DEMENT ...... 0  = an in-tune church organ.
                 Up = every rank of pipes out of tune with the others, a
@@ -209,9 +221,6 @@ DEMENTED PIPE ORGAN
                 middle = principal pipes and a 16' bass, high = full organ
                 with mixtures and growling reeds.
 
--------------------------------------------------------------------------------
-ROW 2: SOUND SOURCES
--------------------------------------------------------------------------------
 METAL: bowed metal (a bow dragged across a cymbal or rusty rail)
   LEVEL ....... Volume of the metal.
   BOW ......... How long the metal rings. High = sings and sustains.
@@ -258,7 +267,7 @@ HEARTBEAT
                 harder, goes irregular, and skips or doubles beats.
 
 -------------------------------------------------------------------------------
-ROW 3: SHAPING (filter, distortion, macros)
+EFFECTS AND MACROS
 -------------------------------------------------------------------------------
 FILTER / AMP
   CUTOFF ...... Brightness. Turn down for muffled, "from another room" sounds.
@@ -269,7 +278,7 @@ FILTER / AMP
   SUSTAIN ..... The level held while you keep the key down.
   RELEASE ..... How long the note rings after you let go.
 
-DISTORTION
+DISTORT
   TYPE MENU ... Tube ........... warm, slightly uneven clipping
                 Tape ........... soft, squashed saturation
                 Fuzz ........... hard clipping plus an octave-up buzz
@@ -285,31 +294,30 @@ MACROS: one knob changes many things at once
   TORMENT ..... The "make it worse" knob. Turning it up makes the pitch drift
                 more seasick, darkens the filter, and adds ring-mod clang, sub
                 rumble, extra whisper, tape warble and a bigger reverb.
-                (The logo flickers more, too.)
   CRUSH ....... Adds low-end weight, then crushes everything with heavy
                 saturation. Good for aggressive hits.
 
 
--------------------------------------------------------------------------------
-ROW 4: EFFECTS + STING
--------------------------------------------------------------------------------
-FX  (in signal order: Ring > Crush > Distortion > Step Sequencer > Wobble > Delay > Reverb)
-  RING ........ Amount of ring modulation (clangy, robotic).
-  RING HZ ..... Ring-mod speed. ~20-60 Hz = throbbing wobble.
+RING MOD, WOBBLE, DELAY, REVERB
+  (Signal order: Ring > Crush > Distort > Step Sequencer > Wobble > Delay >
+  Reverb)
+  RING MIX .... Amount of ring modulation (clangy, robotic).
+  RING FREQ ... Ring-mod speed. ~20-60 Hz = throbbing wobble.
                 Higher = metallic tones.
-  WOBBLE ...... Warped-tape pitch warble (seasick, haunted VHS).
-  DELAY ....... Echo volume. Echoes bounce left and right.
+  WOBBLE DEPTH  Warped-tape pitch warble (seasick, haunted VHS).
+  DELAY MIX ... Echo volume. Echoes bounce left and right.
   FEEDBACK .... How many times the echo repeats.
   TIME MENU ... Echo time synced to your song's tempo: 1/4, 1/8. (dotted),
                 1/8, 1/16.
-  REVERB ...... Amount of room sound.
+  REVERB MIX .. Amount of room sound.
   SIZE ........ Room size. High = huge, cavernous tails (up to ~13 seconds).
 
 
 STING: jumpscares
-  STING ZONE C6+ .. When ticked, any note C6 or higher fires a one-shot
+  ZONE C6+ ........ When lit, any note C6 or higher fires a one-shot
                     jumpscare instead of a normal note. Different keys in
-                    the zone give different pitches of the same hit.
+                    the zone give different pitches of the same hit. The
+                    jumpscare keys are tinted red on the keyboard.
   TYPE MENU ....... Slam ......... impact click + sub boom + dissonant
                                    orchestra-style cluster
                     Shriek Stabs . repeated screeching violin stabs
@@ -318,14 +326,13 @@ STING: jumpscares
                     Stings skip Crush, Distortion and the Gate so they always
                     hit at full force, but they still get Delay and Reverb.
   LEVEL ........... Volume of the stings.
-  OUTPUT .......... Master volume for the whole plugin.
 
 -------------------------------------------------------------------------------
-ROW 5: STEP SEQUENCER + KEYBOARD
+STEP SEQUENCER, OUTPUT AND KEYBOARD
 -------------------------------------------------------------------------------
 STEP SEQUENCER: 16 steps synced to your song's tempo (it free-runs at the
 song tempo while the DAW is stopped). Eight LANES run over the same steps;
-click a lane's tab to edit it. A small lit rivet on a tab = that lane is
+click a lane's tab to edit it. A small dot on a tab = that lane is
 programmed. Click or drag across the steps to paint, right-click or
 double-click a step to reset it, CLEAR resets the whole lane. The lit
 outline shows the step that's playing.
@@ -347,7 +354,7 @@ outline shows the step that's playing.
                 or down per step: a melody out of one held note.
     DRONE ..... Hands a step to another DRONE TYPE. Click a step to pick from
                 the menu; drag from a step to copy its drone across. Empty
-                steps play the type set on the DRONE plate. The next step's
+                steps play the type set on the Drone source. The next step's
                 drone starts quietly a step early so it comes in sounding.
     CHANCE .... How likely each step is to fire. A step that doesn't fire
                 plays as an empty step in every lane. (The same song position
@@ -357,6 +364,9 @@ outline shows the step that's playing.
   The sequencer sits where the gate always was: after Distortion, before
   Wobble, Delay and Reverb, so echoes and the room ring on between steps.
   TIP: Depth + Crush = heartbeat pulse.
+
+OUTPUT
+  Master volume for the whole plugin, with left and right level meters.
 
 KEYBOARD
   Click to play notes without a MIDI controller.

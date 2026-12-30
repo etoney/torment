@@ -4,6 +4,7 @@
 //  3) clicks SAVE and renders the name dialog to gui_save.png
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 
 static bool writePng (const juce::Image& img, const juce::File& f)
 {
@@ -22,7 +23,9 @@ int main (int argc, char** argv)
         TormentProcessor proc;
         proc.setPlayConfigDetails (0, 2, 48000.0, 512);
         proc.prepareToPlay (48000.0, 512);
+        proc.editorWidth = TormentPanel::kW;   // snapshots at the design size, whatever this machine's screen is
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        auto& panel = dynamic_cast<TormentEditor*> (ed.get())->panel;
         check (writePng (ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f), dir.getChildFile ("gui.png")), "main snapshot");
 
         // ---- opens on Init (Clean) with every effect off
@@ -74,7 +77,7 @@ int main (int argc, char** argv)
             }
 
             juce::TextButton* hb = nullptr;
-            for (auto* c : ed->getChildren()) if (auto* tb = dynamic_cast<juce::TextButton*> (c)) if (tb->getButtonText() == "RAISE HELL") hb = tb;
+            for (auto* c : panel.getChildren()) if (auto* tb = dynamic_cast<juce::TextButton*> (c)) if (tb->getButtonText() == "RAISE HELL") hb = tb;
             check (hb != nullptr, "RAISE HELL button exists");
             if (hb != nullptr && hb->onClick) hb->onClick();
             check (writePng (ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f), dir.getChildFile ("gui_hell.png")), "raise hell snapshot");
@@ -117,9 +120,28 @@ int main (int argc, char** argv)
                 if (proc.getProgramName (i) == "Choir of the Damned") proc.loadProgram (i);
             {
                 std::unique_ptr<juce::AudioProcessorEditor> fresh (proc.createEditor());   // fresh editor: shows the preset name, no RAISE HELL banner
+                dynamic_cast<TormentEditor*> (fresh.get())->panel.tick();
                 check (writePng (fresh->createComponentSnapshot (fresh->getLocalBounds(), true, 2.0f), dir.getChildFile ("gui_drone.png")), "drone type snapshot");
             }
+            for (auto [name, lane, file] : { std::tuple ("Black Mass", (int) StepLaneEditor::Gate, "gui_mix.png"), std::tuple ("Shifting Spirits", (int) StepLaneEditor::Drone, "gui_lanes.png") })
+            {
+                for (int i = 0; i < proc.getNumFactoryPresets(); ++i) if (proc.getProgramName (i) == name) proc.loadProgram (i);
+                std::unique_ptr<juce::AudioProcessorEditor> e (proc.createEditor());
+                auto& pn = dynamic_cast<TormentEditor*> (e.get())->panel;
+                if (auto* l = dynamic_cast<StepLaneEditor*> (pn.findChildWithID ("lanes"))) l->setLane (lane);
+                pn.tick();
+                check (writePng (e->createComponentSnapshot (e->getLocalBounds(), true, 1.5f), dir.getChildFile (file)), file);
+            }
             proc.loadProgram (0);
+        }
+
+        // ---- the window: resizable, and its size is saved with the song
+        {
+            ed->setSize (TormentPanel::kW * 3 / 4, TormentPanel::kH * 3 / 4);
+            juce::MemoryBlock mb; proc.getStateInformation (mb);
+            TormentProcessor other; other.setStateInformation (mb.getData(), (int) mb.getSize());
+            check (other.editorWidth.load() == TormentPanel::kW * 3 / 4, "window size is saved with the song");
+            ed->setSize (TormentPanel::kW, TormentPanel::kH);
         }
 
         // ---- preset folder location (matches Possessed)
@@ -147,18 +169,18 @@ int main (int argc, char** argv)
 
         // ---- click SAVE and capture the dialog
         juce::TextButton* save = nullptr;
-        for (auto* c : ed->getChildren())
+        for (auto* c : panel.getChildren())
             if (auto* tb = dynamic_cast<juce::TextButton*> (c)) if (tb->getButtonText() == "SAVE") save = tb;
         check (save != nullptr, "SAVE button exists");
         if (save != nullptr && save->onClick)
         {
             save->onClick();
             bool found = false;
-            for (auto* c : ed->getChildren())
-                if (auto* aw = dynamic_cast<juce::AlertWindow*> (c))
+            for (auto* c : panel.getChildren())
+                if (auto* aw = dynamic_cast<PresetDialog*> (c))
                 {
                     found = true;
-                    if (auto* te = aw->getTextEditor ("name")) te->setText ("Chained In The Basement");
+                    aw->setFieldText ("Chained In The Basement");
                 }
             check (found, "save dialog opens");
             check (writePng (ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f), dir.getChildFile ("gui_save.png")), "dialog snapshot");

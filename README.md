@@ -2,6 +2,14 @@
 
 An original synth for horror and thriller sound design (VST3 / AU, built with JUCE): layered sources, one-knob "make it worse" macros, an 8-lane step sequencer, and a jumpscare zone. It uses no samples. Every sound is synthesized.
 
+![Torment 2.0 interface](docs/torment-interface.png)
+
+## Interface (2.0)
+`TormentPanel` is laid out at 1240 x 1046 and `TormentEditor` scales it (60% to 150%, size saved with the song). Blood-red
+sibling of Possessed 2.0: the crest inside the level ring, eleven source faders with an editing card, effect cards with their
+own ring colours, the step sequencer, output meters and the keyboard. Fonts and the crest are in `Assets/`. The 2.0 change is
+interface only: `DreadEngine.h`, `DroneTypes.h`, `StepSequencer.h`, `RaiseHell.h` and every parameter ID are as in 1.15.2.
+
 ## Sound engine
 | Layer | What it is |
 |---|---|
@@ -71,7 +79,7 @@ On macOS, unsigned builds may need: `xattr -dr com.apple.quarantine ~/Library/Au
 
 ## Update checker
 
-When the plugin window opens, the plugin checks <https://castledangermusic.com/wp-content/uploads/cdm/plugin-versions.json> on a background thread (at most once a day, shared by every Castle Danger plugin on the computer). If that file lists a newer version for this plugin, a small **UPDATE** lamp appears on the Castle Danger plate; clicking it opens the download page on castledangermusic.com. The plugin never downloads or installs anything, and stays silent when offline. The code is `Source/CDUpdate.h`, identical in every Castle Danger plugin.
+When the plugin window opens, the plugin checks <https://castledangermusic.com/wp-content/uploads/cdm/plugin-versions.json> on a background thread (at most once a day, shared by every Castle Danger plugin on the computer). If that file lists a newer version for this plugin, a small **UPDATE** tag appears in the header; clicking it opens the download page on castledangermusic.com. The plugin never downloads or installs anything, and stays silent when offline. The code is `Source/CDUpdate.h`, the same in every Castle Danger plugin apart from the tag's colours.
 
 **Releasing:** after a new build is downloadable on the site, raise this plugin's `version` in `wp-content/uploads/cdm/plugin-versions.json` on the site (CD Connect `write_file`). Don't raise it before the download is live, or users will be sent to the old build.
 

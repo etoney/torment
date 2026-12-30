@@ -1,530 +1,655 @@
 #include "PluginEditor.h"
+#include "BinaryData.h"
+#include <map>
 
-#ifndef JucePlugin_VersionString
- #define JucePlugin_VersionString "dev"
-#endif
-
-//==============================================================================
+// Blood red, black and silver, after the Castle Danger crest. Every source and every effect has its own ring colour.
 namespace pal
 {
-const juce::Colour ironDark  { 0xff1d1815 };
-const juce::Colour iron      { 0xff3a322c };
-const juce::Colour rustDeep  { 0xff4a1d0c };
-const juce::Colour rust      { 0xff9a4518 };
-const juce::Colour rustLight { 0xffc0702a };
-const juce::Colour paint     { 0xffd6c7a6 };   // dirty cream stencil paint
-const juce::Colour paintDim  { 0xffa8997c };
-const juce::Colour signal    { 0xffd2452a };   // rusty red for active things
-const juce::Colour signalHot { 0xffff6a3d };
+const juce::Colour bgDeep  { 0xff070405 }, bgMid { 0xff0f0709 }, bgRed { 0xff4a0a15 };
+const juce::Colour panel   { 0xff120b0d }, card { 0xff170e11 }, pill { 0xff1f1215 }, track { 0xff2e1b20 }, well { 0xff0a0506 };
+const juce::Colour line    { 0x2ae85064 }, lineSoft { 0x20e85064 }, lineHot { 0x70e85064 };
+const juce::Colour text    { 0xffeee6e7 }, muted { 0xffa8979a }, dim { 0xff948387 }, silver { 0xffd4c6c9 }, rose { 0xfff06a7c };
+const juce::Colour blood   { 0xffe8293f }, ink { 0xff120709 };
 }
 
-namespace tex
+namespace fnt
 {
-inline float hash (int x, int y, int seed)
+struct Faces
 {
-    uint32_t h = (uint32_t) x * 374761393u + (uint32_t) y * 668265263u + (uint32_t) seed * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    h ^= h >> 16;
-    return (float) (h & 0xffffffu) / 16777215.0f;
+    juce::Typeface::Ptr cinzel = juce::Typeface::createSystemTypefaceFor (BinaryData::CinzelSemiBold_ttf, BinaryData::CinzelSemiBold_ttfSize);
+    juce::Typeface::Ptr inter  = juce::Typeface::createSystemTypefaceFor (BinaryData::InterRegular_ttf, BinaryData::InterRegular_ttfSize);
+    juce::Typeface::Ptr interB = juce::Typeface::createSystemTypefaceFor (BinaryData::InterSemiBold_ttf, BinaryData::InterSemiBold_ttfSize);
+    juce::Typeface::Ptr mono   = juce::Typeface::createSystemTypefaceFor (BinaryData::JetBrainsMonoRegular_ttf, BinaryData::JetBrainsMonoRegular_ttfSize);
+};
+static juce::Font make (juce::Typeface::Ptr f, float points, float tracking)
+{
+    return juce::Font (juce::FontOptions (f).withPointHeight (points)).withExtraKerningFactor (tracking);
 }
-inline float smooth (float t) { return t * t * (3.0f - 2.0f * t); }
-inline float smoothstep (float a, float b, float x) { return smooth (juce::jlimit (0.0f, 1.0f, (x - a) / (b - a))); }
-inline float vnoise (float x, float y, int seed)
-{
-    const int xi = (int) std::floor (x), yi = (int) std::floor (y);
-    const float fx = x - (float) xi, fy = y - (float) yi;
-    const float a = hash (xi, yi, seed), b = hash (xi + 1, yi, seed), c = hash (xi, yi + 1, seed), d = hash (xi + 1, yi + 1, seed);
-    const float u = smooth (fx), v = smooth (fy);
-    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-inline float fbm (float x, float y, int seed, int octaves)
-{
-    float s = 0, amp = 0.5f, f = 1, norm = 0;
-    for (int i = 0; i < octaves; ++i) { s += amp * vnoise (x * f, y * f, seed + i * 31); norm += amp; f *= 2.03f; amp *= 0.5f; }
-    return s / norm;
-}
-struct RGB { float r, g, b; };
-inline RGB rgb (juce::Colour c) { return { c.getFloatRed(), c.getFloatGreen(), c.getFloatBlue() }; }
-inline RGB mix (RGB a, RGB b, float t) { return { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t }; }
-inline RGB mul (RGB a, float k) { return { a.r * k, a.g * k, a.b * k }; }
-
-// Rusty iron colour at logical position (x, y)
-inline RGB rustAt (float x, float y, float rustBias, int seed)
-{
-    const float n      = fbm (x / 170.0f, y / 170.0f, seed, 4);
-    const float detail = fbm (x / 36.0f, y / 36.0f, seed + 7, 3);
-    const float fine   = vnoise (x / 7.0f, y / 7.0f, seed + 13);
-    const float mask   = smoothstep (0.45f, 0.62f, n + (detail - 0.5f) * 0.35f + rustBias);
-    RGB base = mix (rgb (pal::ironDark), rgb (pal::iron), detail);
-    RGB r    = mix (rgb (pal::rustDeep), rgb (pal::rust), fbm (x / 20.0f, y / 20.0f, seed + 3, 2));
-    if (fine > 0.72f) r = mix (r, rgb (pal::rustLight), (fine - 0.72f) * 2.5f);
-    return mix (base, r, mask);
+static const Faces& faces() { static juce::SharedResourcePointer<Faces> f; return *f; }
+static juce::Font title (float px, float tracking = 0.06f) { return make (faces().cinzel, px, tracking); }
+static juce::Font ui (float px, float tracking = 0.0f)     { return make (faces().inter, px, tracking); }
+static juce::Font bold (float px, float tracking = 0.0f)   { return make (faces().interB, px, tracking); }
+static juce::Font mono (float px)                          { return make (faces().mono, px, 0.0f); }
+static float width (const juce::Font& f, const juce::String& s) { return juce::GlyphArrangement::getStringWidth (f, s); }
 }
 
-// Paint-chip a rendered image: knock out chunks of alpha with noise, plus grain.
-inline void distress (juce::Image& img, float scale, float wear, int seed)
+static void drawPanel (juce::Graphics& g, juce::Rectangle<int> r, float radius = 16.0f)
 {
-    juce::Image::BitmapData bd (img, juce::Image::BitmapData::readWrite);
-    for (int y = 0; y < bd.height; ++y)
-        for (int x = 0; x < bd.width; ++x)
-        {
-            auto c = bd.getPixelColour (x, y);
-            if (c.getAlpha() == 0) continue;
-            const float n = fbm ((float) x / (7.0f * scale), (float) y / (7.0f * scale), seed, 3);
-            const float chip = n < wear ? 0.08f : 1.0f;
-            const float grain = 0.7f + 0.3f * hash (x, y, seed + 99);
-            bd.setPixelColour (x, y, c.withMultipliedAlpha (chip * grain));
-        }
+    g.setColour (pal::panel); g.fillRoundedRectangle (r.toFloat(), radius);
+    g.setColour (pal::line);  g.drawRoundedRectangle (r.toFloat().reduced (0.5f), radius, 1.0f);
 }
 
-inline juce::Font stencil (float size) { return juce::Font (juce::FontOptions ("Impact", size, juce::Font::plain)); }
-inline juce::Font plainBold (float size) { return juce::Font (juce::FontOptions (size, juce::Font::bold)); }
-
-inline juce::Image distressedText (const juce::String& text, int w, int h, juce::Font font, juce::Colour col,
-                                   juce::Justification just, float scale, float wear, int seed, float kerning = 0.0f)
+static void drawArrow (juce::Graphics& g, float cx, float cy, juce::Colour c)
 {
-    juce::Image img (juce::Image::ARGB, juce::roundToInt ((float) w * scale), juce::roundToInt ((float) h * scale), true);
-    {
-        juce::Graphics g (img);
-        g.addTransform (juce::AffineTransform::scale (scale));
-        g.setColour (col);
-        g.setFont (font.withExtraKerningFactor (kerning));
-        g.drawText (text, 0, 0, w, h, just, false);
-    }
-    distress (img, scale, wear, seed);
-    return img;
-}
-} // namespace tex
-
-//==============================================================================
-// The Castle Danger crest: a castle silhouette under a blood moon, on a riveted iron medallion.
-static void drawCastleCrest (juce::Graphics& g, juce::Rectangle<float> r)
-{
-    const auto c = r.getCentre();
-    const float R = std::min (r.getWidth(), r.getHeight()) * 0.5f;
-
-    // iron ring
-    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (r.translated (1.5f, 2.5f));
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6a5a4c), c.x - R * 0.6f, c.y - R * 0.8f, juce::Colour (0xff1a1410), c.x + R, c.y + R, true));
-    g.fillEllipse (r);
-    g.setColour (pal::rust.withAlpha (0.55f)); g.drawEllipse (r.reduced (1.0f), 1.6f);
-    for (int i = 0; i < 8; ++i)
-    {
-        const float a = (float) i / 8.0f * juce::MathConstants<float>::twoPi + 0.39f;
-        const float rx = c.x + std::cos (a) * R * 0.88f, ry = c.y + std::sin (a) * R * 0.88f;
-        g.setColour (juce::Colour (0xff8a7a68)); g.fillEllipse (rx - 1.8f, ry - 1.8f, 3.6f, 3.6f);
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.drawEllipse (rx - 1.8f, ry - 1.8f, 3.6f, 3.6f, 0.6f);
-    }
-
-    // night sky + blood moon
-    const auto inner = r.reduced (R * 0.2f);
-    const float ir = inner.getWidth() * 0.5f;
-    juce::Graphics::ScopedSaveState ss (g);
-    juce::Path clip; clip.addEllipse (inner);
-    g.reduceClipRegion (clip);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a0c08), c.x, inner.getY(), juce::Colour (0xff080505), c.x, inner.getBottom(), false));
-    g.fillEllipse (inner);
-    const juce::Rectangle<float> moon (c.x - ir * 0.55f, inner.getY() + ir * 0.12f, ir * 1.1f, ir * 1.1f);
-    juce::DropShadow (pal::signalHot.withAlpha (0.55f), (int) (ir * 0.45f), {}).drawForPath (g, [&] { juce::Path p; p.addEllipse (moon); return p; }());
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xffff7a4a), moon.getX() + moon.getWidth() * 0.35f, moon.getY() + moon.getHeight() * 0.3f,
-                                             juce::Colour (0xff8a1408), moon.getRight(), moon.getBottom(), true));
-    g.fillEllipse (moon);
-    g.setColour (juce::Colour (0x40400000));
-    g.fillEllipse (moon.getX() + moon.getWidth() * 0.55f, moon.getY() + moon.getHeight() * 0.25f, moon.getWidth() * 0.16f, moon.getWidth() * 0.16f);
-    g.fillEllipse (moon.getX() + moon.getWidth() * 0.25f, moon.getY() + moon.getHeight() * 0.55f, moon.getWidth() * 0.12f, moon.getWidth() * 0.12f);
-
-    // castle silhouette
-    const float x0 = inner.getX(), y0 = inner.getY(), w = inner.getWidth(), h = inner.getHeight();
-    auto X = [&] (float f) { return x0 + f * w; };
-    auto Y = [&] (float f) { return y0 + f * h; };
-    juce::Path castle;
-    auto tower = [&] (float l, float rgt, float top, int merlons)
-    {
-        castle.addRectangle (X (l), Y (top), X (rgt) - X (l), Y (1.05f) - Y (top));
-        const float mw = (rgt - l) / (float) (merlons * 2 - 1);
-        for (int i = 0; i < merlons; ++i)
-            castle.addRectangle (X (l + (float) i * 2.0f * mw), Y (top - 0.06f), X (l + mw) - X (l), Y (0.06f) - Y (0.0f) + 0.5f);
-    };
-    tower (0.08f, 0.30f, 0.50f, 3);           // left tower
-    tower (0.70f, 0.92f, 0.50f, 3);           // right tower
-    tower (0.38f, 0.62f, 0.36f, 3);           // keep
-    tower (0.30f, 0.70f, 0.64f, 5);           // curtain wall
-    castle.addTriangle (X (0.08f), Y (0.44f), X (0.19f), Y (0.27f), X (0.30f), Y (0.44f));   // spires
-    castle.addTriangle (X (0.70f), Y (0.44f), X (0.81f), Y (0.27f), X (0.92f), Y (0.44f));
-    castle.setUsingNonZeroWinding (true);
-    g.setColour (juce::Colour (0xff070505)); g.fillPath (castle);
-    // gate + lit windows
-    juce::Path gate;
-    gate.addRectangle (X (0.44f), Y (0.84f), X (0.56f) - X (0.44f), Y (0.2f) - Y (0.0f));
-    gate.addEllipse (X (0.44f), Y (0.79f), X (0.56f) - X (0.44f), Y (0.1f) - Y (0.0f));
-    g.setColour (juce::Colour (0xff2a0c06)); g.fillPath (gate);
-    g.setColour (pal::signalHot.withAlpha (0.9f));
-    for (auto p : { juce::Point<float> (0.19f, 0.62f), { 0.81f, 0.62f }, { 0.5f, 0.5f } })
-        g.fillRect (X (p.x) - w * 0.018f, Y (p.y), w * 0.036f, h * 0.07f);
-}
-
-
-// TORMENT's emblem: three bloody claw marks gouged into a riveted iron medallion.
-static void drawDreadEmblem (juce::Graphics& g, juce::Rectangle<float> r)
-{
-    const auto c = r.getCentre();
-    const float R = std::min (r.getWidth(), r.getHeight()) * 0.5f;
-    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (r.translated (1.5f, 2.5f));
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6a5a4c), c.x - R * 0.6f, c.y - R * 0.8f, juce::Colour (0xff1a1410), c.x + R, c.y + R, true));
-    g.fillEllipse (r);
-    g.setColour (pal::rust.withAlpha (0.55f)); g.drawEllipse (r.reduced (1.0f), 1.6f);
-    for (int i = 0; i < 8; ++i)
-    {
-        const float a = (float) i / 8.0f * juce::MathConstants<float>::twoPi + 0.39f;
-        const float rx = c.x + std::cos (a) * R * 0.88f, ry = c.y + std::sin (a) * R * 0.88f;
-        g.setColour (juce::Colour (0xff8a7a68)); g.fillEllipse (rx - 1.8f, ry - 1.8f, 3.6f, 3.6f);
-        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.drawEllipse (rx - 1.8f, ry - 1.8f, 3.6f, 3.6f, 0.6f);
-    }
-    const auto inner = r.reduced (R * 0.2f);
-    juce::Graphics::ScopedSaveState ss (g);
-    juce::Path clip; clip.addEllipse (inner);
-    g.reduceClipRegion (clip);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a0e08), c.x, inner.getY(), juce::Colour (0xff0a0605), c.x, inner.getBottom(), false));
-    g.fillEllipse (inner);
-    // three claw slashes: tapered gouges swiped top-right to bottom-left, glowing blood edges
-    const float w = inner.getWidth(), h = inner.getHeight(), x0 = inner.getX(), y0 = inner.getY();
-    for (int k = 0; k < 3; ++k)
-    {
-        const float off = ((float) k - 1.0f) * 0.2f;
-        const juce::Point<float> a (x0 + w * (0.70f + off), y0 + h * (0.12f + 0.03f * (float) k));
-        const juce::Point<float> b (x0 + w * (0.30f + off), y0 + h * (0.88f - 0.03f * (float) k));
-        const juce::Point<float> mid ((a.x + b.x) * 0.5f + w * 0.05f, (a.y + b.y) * 0.5f);
-        const float half = w * 0.045f;                                    // widest in the middle, sharp at both ends
-        const auto n = juce::Point<float> (b.y - a.y, a.x - b.x) / a.getDistanceFrom (b);
-        juce::Path slash;
-        slash.startNewSubPath (a);
-        slash.quadraticTo (mid + n * half * 2.0f, b);
-        slash.quadraticTo (mid - n * half * 2.0f, a);
-        slash.closeSubPath();
-        juce::DropShadow (pal::signalHot.withAlpha (0.55f), (int) (w * 0.07f), {}).drawForPath (g, slash);
-        g.setColour (pal::signal); g.fillPath (slash);
-        juce::Path core;
-        core.startNewSubPath (a);
-        core.quadraticTo (mid + n * half * 0.8f, b);
-        core.quadraticTo (mid - n * half * 0.8f, a);
-        core.closeSubPath();
-        g.setColour (juce::Colour (0xff1a0402)); g.fillPath (core);
-    }
+    juce::Path p; p.addTriangle (cx - 3.6f, cy - 2.2f, cx + 3.6f, cy - 2.2f, cx, cy + 3.0f);
+    g.setColour (c); g.fillPath (p);
 }
 
 //==============================================================================
-DreadLookAndFeel::DreadLookAndFeel()
+TormentLookAndFeel::TormentLookAndFeel()
 {
-    setColour (juce::Slider::textBoxTextColourId, pal::paintDim);
+    setColour (juce::Slider::textBoxTextColourId, pal::muted);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-    setColour (juce::Label::textColourId, pal::paintDim);
-    setColour (juce::ComboBox::textColourId, pal::paint);
-    setColour (juce::ComboBox::arrowColourId, pal::signal);
-    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1a1411));
-    setColour (juce::PopupMenu::textColourId, pal::paint);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, pal::rust);
-    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
-    setColour (juce::ToggleButton::textColourId, pal::paint);
-    setColour (juce::TextButton::textColourOffId, pal::paint);
-    setColour (juce::TextButton::textColourOnId, juce::Colours::white);
-    setColour (juce::AlertWindow::backgroundColourId, juce::Colour (0xff1a1411));
-    setColour (juce::AlertWindow::textColourId, pal::paint);
-    setColour (juce::AlertWindow::outlineColourId, pal::rust);
-    setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff0f0b09));
-    setColour (juce::TextEditor::textColourId, pal::paint);
-    setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff5a3420));
-    setColour (juce::TextEditor::focusedOutlineColourId, pal::rustLight);
-    setColour (juce::TextEditor::highlightColourId, pal::rust.withAlpha (0.6f));
-    setColour (juce::CaretComponent::caretColourId, pal::signalHot);
-
-    // small rust texture used on every knob face
-    rustDisc = juce::Image (juce::Image::ARGB, 128, 128, true);
-    juce::Image::BitmapData bd (rustDisc, juce::Image::BitmapData::writeOnly);
-    for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x)
-        {
-            const float n = tex::fbm ((float) x / 22.0f, (float) y / 22.0f, 501, 4);
-            const float a = tex::smoothstep (0.5f, 0.7f, n);
-            const auto c = tex::rustAt ((float) x * 2.0f, (float) y * 2.0f, 0.3f, 777);
-            bd.setPixelColour (x, y, juce::Colour::fromFloatRGBA (c.r, c.g, c.b, a * 0.85f));
-        }
+    setColour (juce::Slider::textBoxHighlightColourId, pal::blood.withAlpha (0.5f));
+    setColour (juce::Slider::rotarySliderFillColourId, pal::blood);
+    setColour (juce::Label::textColourId, pal::text);
+    setColour (juce::Label::textWhenEditingColourId, pal::text);
+    setColour (juce::Label::backgroundWhenEditingColourId, pal::well);
+    setColour (juce::Label::outlineWhenEditingColourId, pal::blood);
+    setColour (juce::ComboBox::textColourId, pal::text);
+    setColour (juce::ComboBox::focusedOutlineColourId, pal::blood);
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff160c0f));
+    setColour (juce::PopupMenu::textColourId, pal::text);
+    setColour (juce::PopupMenu::headerTextColourId, pal::rose);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, pal::blood);
+    setColour (juce::PopupMenu::highlightedTextColourId, pal::ink);
+    setColour (juce::TextButton::textColourOffId, pal::text);
+    setColour (juce::TextButton::textColourOnId, pal::text);
+    setColour (juce::TextEditor::backgroundColourId, pal::well);
+    setColour (juce::TextEditor::textColourId, pal::text);
+    setColour (juce::TextEditor::outlineColourId, pal::lineHot);
+    setColour (juce::TextEditor::focusedOutlineColourId, pal::blood);
+    setColour (juce::TextEditor::highlightColourId, pal::blood.withAlpha (0.5f));
+    setColour (juce::CaretComponent::caretColourId, pal::rose);
+    setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff241317));
+    setColour (juce::TooltipWindow::textColourId, pal::text);
+    setColour (juce::TooltipWindow::outlineColourId, pal::lineHot);
 }
 
-juce::Font DreadLookAndFeel::getComboBoxFont (juce::ComboBox&) { return tex::plainBold (13.0f); }
-juce::Font DreadLookAndFeel::getLabelFont (juce::Label& l) { return l.getFont(); }
-juce::Font DreadLookAndFeel::getTextButtonFont (juce::TextButton&, int h) { return tex::stencil (juce::jmin (17.0f, (float) h * 0.62f)).withExtraKerningFactor (0.08f); }
-
-void DreadLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hi, bool down)
+juce::Font TormentLookAndFeel::getComboBoxFont (juce::ComboBox& b)
 {
-    auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-    if (b.getName() == "raiseHell")   // the big red button
+    if (b.getProperties()["preset"]) return fnt::bold (14.0f);
+    return fnt::ui (b.getProperties()["flat"] ? 11.0f : 12.0f);
+}
+juce::Font TormentLookAndFeel::getPopupMenuFont() { return fnt::ui (13.5f); }
+juce::Font TormentLookAndFeel::getTextButtonFont (juce::TextButton& b, int) { if (b.getProperties()["hell"]) return fnt::title (13.5f, 0.12f); return b.getButtonText().length() == 1 ? fnt::bold (15.0f) : fnt::ui (11.0f, 0.12f); }
+
+void TormentLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hi, bool down)
+{
+    const auto r = b.getLocalBounds().toFloat().reduced (1.0f);
+    if (b.getProperties()["hell"])
     {
-        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (r.translated (1.0f, 2.0f), 3.0f);
-        g.setGradientFill (juce::ColourGradient (down ? pal::rustDeep : (hi ? pal::signalHot : pal::signal), r.getCentreX(), r.getY(),
-                                                 down ? juce::Colour (0xff3a0e06) : pal::rustDeep, r.getCentreX(), r.getBottom(), false));
-        g.fillRoundedRectangle (r, 3.0f);
-        g.setColour (hi ? juce::Colour (0xffffb08a) : juce::Colour (0xff2a0a05)); g.drawRoundedRectangle (r, 3.0f, 1.4f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (hi ? 0xfff0364c : 0xffd8243b), 0, r.getY(), juce::Colour (hi ? 0xffa81428 : 0xff8e0f20), 0, r.getBottom(), false));
+        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        if (down) { g.setColour (pal::ink.withAlpha (0.35f)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
+        g.setColour (juce::Colour (0xffff5a6e)); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
         return;
     }
-    g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (r.translated (1.0f, 1.5f), 3.0f);
-    g.setGradientFill (juce::ColourGradient (down ? pal::rustDeep : juce::Colour (0xff3a2a20), 0, r.getY(),
-                                             down ? juce::Colour (0xff2a120a) : juce::Colour (0xff17110e), 0, r.getBottom(), false));
-    g.fillRoundedRectangle (r, 3.0f);
-    g.setColour (hi ? pal::rustLight : juce::Colour (0xff6a3a20)); g.drawRoundedRectangle (r, 3.0f, 1.2f);
+    const bool solid = b.getProperties()["solid"];
+    if (solid) { g.setColour (pal::pill); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); g.setColour (pal::lineHot); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f); }
+    if (hi || down) { g.setColour (pal::blood.withAlpha (down ? 0.45f : 0.22f)); g.fillRoundedRectangle (r, r.getHeight() * 0.5f); }
 }
 
-void DreadLookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& w, const juce::Rectangle<int>& textArea, juce::TextLayout& layout)
+void TormentLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
 {
-    auto r = w.getLocalBounds().toFloat();
-    g.setColour (juce::Colour (0xff1a1411)); g.fillRect (r);
-    g.setGradientFill (juce::ColourGradient (pal::rustDeep.withAlpha (0.5f), 0, 0, juce::Colours::transparentBlack, 0, r.getHeight() * 0.6f, false));
-    g.fillRect (r);
-    g.setColour (pal::rust); g.drawRect (r, 2.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawRect (r.reduced (2.0f), 1.0f);
-    for (auto p : { juce::Point<float> (8, 8), { r.getRight() - 8, 8 }, { 8, r.getBottom() - 8 }, { r.getRight() - 8, r.getBottom() - 8 } })
+    const auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
+    const bool flat = box.getProperties()["flat"], preset = box.getProperties()["preset"], over = box.isMouseOver (true);
+    if (! flat && ! preset)
     {
-        g.setColour (juce::Colour (0xff6a5a4c)); g.fillEllipse (p.x - 3, p.y - 3, 6, 6);
-        g.setColour (pal::rust.withAlpha (0.6f)); g.drawEllipse (p.x - 3, p.y - 3, 6, 6, 1.0f);
+        g.setColour (pal::pill); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.setColour (over ? pal::blood : pal::lineHot.withMultipliedAlpha (0.7f)); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
     }
-    g.setColour (pal::paint);
-    layout.draw (g, textArea.toFloat());
+    else if (over) { g.setColour (pal::blood.withAlpha (0.16f)); g.fillRoundedRectangle (r, 6.0f); }
+    drawArrow (g, (float) w - (flat ? 7.0f : 13.0f), (float) h * 0.5f, over ? pal::text : pal::muted);
 }
 
-void DreadLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
-                                         float startAngle, float endAngle, juce::Slider& s)
+void TormentLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& l)
 {
-    auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (3.0f);
-    const float r = std::min (b.getWidth(), b.getHeight()) * 0.5f;
+    const bool flat = box.getProperties()["flat"];
+    l.setBounds (flat ? 0 : 10, 0, box.getWidth() - (flat ? 13 : 30), box.getHeight());
+    l.setBorderSize ({});
+    l.setFont (getComboBoxFont (box));
+    l.setColour (juce::Label::textColourId, flat ? pal::muted : pal::text);
+    l.setJustificationType (box.getProperties()["preset"] ? juce::Justification::centred : flat ? juce::Justification::centredRight : juce::Justification::centredLeft);
+    l.setMinimumHorizontalScale (0.75f);
+}
+
+juce::Label* TormentLookAndFeel::createSliderTextBox (juce::Slider& s)
+{
+    auto* l = juce::LookAndFeel_V4::createSliderTextBox (s);
+    const bool side = s.getProperties()["side"];
+    l->setFont (fnt::mono (side ? 11.0f : 10.5f));
+    l->setBorderSize ({});
+    l->setMinimumHorizontalScale (0.7f);
+    if (side) l->setJustificationType (juce::Justification::centredLeft);
+    return l;
+}
+
+juce::Slider::SliderLayout TormentLookAndFeel::getSliderLayout (juce::Slider& s)
+{
+    juce::Slider::SliderLayout l;
+    auto r = s.getLocalBounds();
+    if (s.getProperties()["side"])
+    {
+        l.sliderBounds = r.removeFromLeft (r.getHeight());
+        l.textBoxBounds = r.withTrimmedLeft (4).withTrimmedTop (r.getHeight() / 2).withHeight (15);
+    }
+    else // dial, then a gap for the name, then the value
+    {
+        l.textBoxBounds = r.removeFromBottom (13);
+        r.removeFromBottom (13);
+        l.sliderBounds = r;
+    }
+    return l;
+}
+
+void TormentLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float startAngle, float endAngle, juce::Slider& s)
+{
+    const auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+    const float size = std::min (b.getWidth(), b.getHeight()), r = size * 0.5f - 3.5f, thick = size > 46.0f ? 3.4f : 3.0f;
     const auto c = b.getCentre();
     const float angle = startAngle + pos * (endAngle - startAngle);
-    const float thick = juce::jmax (2.5f, r * 0.13f);
+    const bool over = s.isMouseOverOrDragging();
+    const auto col = s.findColour (juce::Slider::rotarySliderFillColourId).withMultipliedBrightness (over ? 1.15f : 1.0f);
+    const juce::PathStrokeType stroke (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
-    // grimy track + rusty value arc
-    juce::Path track; track.addCentredArc (c.x, c.y, r - thick, r - thick, 0, startAngle, endAngle, true);
-    g.setColour (juce::Colour (0xff120e0c)); g.strokePath (track, juce::PathStrokeType (thick + 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour (juce::Colour (0xff3a2418)); g.strokePath (track, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    juce::Path val; val.addCentredArc (c.x, c.y, r - thick, r - thick, 0, startAngle, angle, true);
-    const auto arcCol = s.isMouseOverOrDragging() ? pal::signalHot : pal::signal;
-    g.setColour (arcCol.withAlpha (0.25f));
-    g.strokePath (val, juce::PathStrokeType (thick + 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour (arcCol);
-    g.strokePath (val, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-    // worn iron knob body
-    const float br = r - thick * 2.1f;
-    if (br < 4.0f) return;
-    const juce::Rectangle<float> body (c.x - br, c.y - br, br * 2, br * 2);
-    g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillEllipse (body.translated (1.5f, 2.5f));
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6a5a4c), c.x - br * 0.5f, c.y - br * 0.7f,
-                                             juce::Colour (0xff17120f), c.x + br * 0.6f, c.y + br, true));
-    g.fillEllipse (body);
+    juce::Path t; t.addCentredArc (c.x, c.y, r, r, 0, startAngle, endAngle, true);
+    g.setColour (pal::track); g.strokePath (t, stroke);
+    // rings that have a centre (pitch, dB) fill from the middle, so "0" looks like nothing
+    const auto range = s.getRange();
+    const bool centred = range.getStart() < 0 && std::abs (range.getStart() + range.getEnd()) < 1.0e-6;
+    const float from = centred ? 0.5f * (startAngle + endAngle) : startAngle;
+    if (std::abs (angle - from) > 0.01f)
     {
-        juce::Graphics::ScopedSaveState ss (g);
-        juce::Path clip; clip.addEllipse (body);
-        g.reduceClipRegion (clip);
-        // offset the rust texture per knob so they don't all match
-        const float off = (float) (((juce::uint64) (juce::pointer_sized_int) &s >> 4) % 64);
-        g.setOpacity (0.9f);
-        g.drawImage (rustDisc, body.expanded (br * 0.4f).translated (-off * 0.3f, off * 0.2f), juce::RectanglePlacement::stretchToFit);
+        juce::Path v; v.addCentredArc (c.x, c.y, r, r, 0, std::min (from, angle), std::max (from, angle), true);
+        g.setColour (col.withAlpha (over ? 0.32f : 0.18f)); g.strokePath (v, juce::PathStrokeType (thick + 4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (col); g.strokePath (v, stroke);
     }
-    // knurled rim
-    g.setColour (juce::Colour (0xff0f0b09).withAlpha (0.8f));
-    for (int i = 0; i < 28; ++i)
-    {
-        const float a = (float) i / 28.0f * juce::MathConstants<float>::twoPi;
-        g.drawLine (c.x + std::cos (a) * br * 0.86f, c.y + std::sin (a) * br * 0.86f,
-                    c.x + std::cos (a) * br, c.y + std::sin (a) * br, 1.0f);
-    }
-    g.setColour (juce::Colour (0xff0b0807)); g.drawEllipse (body, 1.2f);
-
-    // chipped paint pointer
-    juce::Path p; p.addRoundedRectangle (-1.6f, -br * 0.92f, 3.2f, br * 0.6f, 1.2f);
-    g.setColour (juce::Colours::black.withAlpha (0.5f));
-    g.fillPath (p, juce::AffineTransform::rotation (angle).translated (c.x + 0.8f, c.y + 1.0f));
-    g.setColour (pal::paint);
-    g.fillPath (p, juce::AffineTransform::rotation (angle).translated (c));
-}
-
-void DreadLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool hi, bool)
-{
-    auto r = b.getLocalBounds().toFloat().reduced (2.0f);
-    const bool on = b.getToggleState();
-    if (b.getButtonText().isEmpty()) // gate step: a rusty indicator lamp
-    {
-        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (r.translated (1.0f, 1.5f), 2.5f);
-        if (on)
-        {
-            g.setGradientFill (juce::ColourGradient (pal::signalHot, r.getCentreX(), r.getCentreY(), pal::rustDeep, r.getX(), r.getY(), true));
-            g.fillRoundedRectangle (r, 2.5f);
-            g.setColour (pal::signalHot.withAlpha (0.18f)); g.drawRoundedRectangle (r.expanded (1.5f), 3.0f, 2.0f);
-        }
-        else
-        {
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a221d), r.getX(), r.getY(), juce::Colour (0xff15110f), r.getRight(), r.getBottom(), false));
-            g.fillRoundedRectangle (r, 2.5f);
-        }
-        g.setColour (hi ? pal::rustLight : juce::Colour (0xff4a2c1c)); g.drawRoundedRectangle (r, 2.5f, 1.0f);
-        return;
-    }
-    auto box = r.removeFromLeft (r.getHeight()).reduced (3.0f);
-    g.setColour (on ? pal::signal : juce::Colour (0xff1a1411)); g.fillRoundedRectangle (box, 2.0f);
-    g.setColour (juce::Colour (0xff5a3420)); g.drawRoundedRectangle (box, 2.0f, 1.0f);
-    if (on) { g.setColour (pal::paint); g.drawLine (box.getX() + 3, box.getCentreY(), box.getCentreX() - 1, box.getBottom() - 3, 2.0f);
-              g.drawLine (box.getCentreX() - 1, box.getBottom() - 3, box.getRight() - 3, box.getY() + 3, 2.0f); }
-    g.setColour (pal::paint); g.setFont (tex::plainBold (12.0f));
-    g.drawText (b.getButtonText().toUpperCase(), r.withTrimmedLeft (6.0f), juce::Justification::centredLeft);
-}
-
-void DreadLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box)
-{
-    auto r = juce::Rectangle<float> (0, 0, (float) width, (float) height).reduced (0.5f);
-    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff221b17), 0, 0, juce::Colour (0xff120e0c), 0, (float) height, false));
-    g.fillRoundedRectangle (r, 3.0f);
-    g.setColour (box.isMouseOver() ? pal::rustLight : juce::Colour (0xff5a3420));
-    g.drawRoundedRectangle (r, 3.0f, 1.0f);
-    juce::Path arrow;
-    const float ax = (float) width - 14.0f, ay = (float) height * 0.5f;
-    arrow.addTriangle (ax - 4, ay - 2, ax + 4, ay - 2, ax, ay + 3);
-    g.setColour (pal::signal); g.fillPath (arrow);
+    const float br = r - thick - 2.5f;
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a181d), c.x, c.y - br, juce::Colour (0xff120a0c), c.x, c.y + br, false));
+    g.fillEllipse (c.x - br, c.y - br, br * 2, br * 2);
+    g.setColour (pal::line); g.drawEllipse (c.x - br, c.y - br, br * 2, br * 2, 1.0f);
+    const auto dir = juce::Point<float> (std::sin (angle), -std::cos (angle));
+    g.setColour (pal::text); g.drawLine ({ c + dir * (br * 0.25f), c + dir * (br * 0.88f) }, 2.2f);
 }
 
 //==============================================================================
-TormentEditor::TormentEditor (TormentProcessor& p)
-    : AudioProcessorEditor (&p), proc (p),
-      keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
+void PowerButton::paintButton (juce::Graphics& g, bool hi, bool)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const bool on = getToggleState();
+    const auto label = getButtonText() == "ON" ? juce::String (on ? "ON" : "OFF") : getButtonText();
+    g.setColour (on ? pal::blood : pal::track); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    if (hi) { g.setColour (pal::rose); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f); }
+    g.setColour (on ? pal::ink : pal::muted); g.setFont (fnt::bold (10.0f, 0.1f));
+    g.drawText (label, r, juce::Justification::centred, false);
+}
+
+StatSlider::StatSlider (const juce::String& n) : juce::Slider (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox), label (n)
+{
+    setMouseDragSensitivity (180);
+    setMouseCursor (juce::MouseCursor::UpDownLeftRightResizeCursor);
+    setRepaintsOnMouseActivity (true);
+}
+int StatSlider::idealWidth() const { return (int) (fnt::width (fnt::ui (11.0f), label) + fnt::width (fnt::bold (11.0f), label == "SMOOTH" ? "30.0 ms" : "100%")) + 14; }
+void StatSlider::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    if (isMouseOverOrDragging()) { g.setColour (pal::blood.withAlpha (0.2f)); g.fillRoundedRectangle (r, 6.0f); }
+    r.removeFromLeft (4.0f);
+    const auto f = fnt::ui (11.0f);
+    g.setFont (f); g.setColour (pal::muted); g.drawText (label, r, juce::Justification::centredLeft, false);
+    r.removeFromLeft (fnt::width (f, label) + 5.0f);
+    g.setFont (fnt::bold (11.0f)); g.setColour (pal::text); g.drawText (getTextFromValue (getValue()), r, juce::Justification::centredLeft, false);
+}
+
+//==============================================================================
+SoundStrip::SoundStrip (const juce::String& t, juce::Colour c) : title (t), colour (c)
+{
+    fader.setLookAndFeel (nullptr);
+    fader.setColour (juce::Slider::trackColourId, c);
+    fader.setLookAndFeel (&look);
+    addAndMakeVisible (fader);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+void SoundStrip::resized() { fader.setBounds (getLocalBounds().withTrimmedTop (46).withTrimmedBottom (26)); }
+void SoundStrip::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const float v = (float) fader.getValue();
+    g.setColour (pal::card); g.fillRoundedRectangle (r, 12.0f);
+    g.setColour (selected ? colour : pal::lineSoft); g.drawRoundedRectangle (r, 12.0f, selected ? 1.3f : 1.0f);
+    const auto name = r.withHeight (34.0f).reduced (2.0f, 0).translated (0, 6.0f);
+    if (selected) { g.setColour (colour); g.fillRoundedRectangle (name, 8.0f); }
+    g.setColour ((selected ? pal::ink : colour)); g.setFont (fnt::bold (9.5f, 0.02f));
+    g.drawFittedText (title.replaceCharacter (' ', '\n'), name.toNearestInt().reduced (2, 2), juce::Justification::centred, 2, 0.85f);
+    g.setColour (v > 0.001f ? pal::text : pal::dim); g.setFont (fnt::mono (12.0f));
+    g.drawText (juce::String (juce::roundToInt (v * 100.0f)) + "%", r.withTop (r.getBottom() - 25.0f), juce::Justification::centred, false);
+}
+void SoundStrip::FaderLook::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle, juce::Slider& s)
+{
+    const float cx = (float) x + (float) w * 0.5f, top = (float) y, bot = (float) (y + h);
+    const auto col = s.findColour (juce::Slider::trackColourId);
+    const auto t = juce::Rectangle<float> (cx - 3.5f, top - 4.0f, 7.0f, bot - top + 8.0f);
+    g.setColour (pal::track); g.fillRoundedRectangle (t, 3.5f);
+    if (pos < bot - 0.5f)
+    {
+        g.setColour (col.withAlpha (0.16f)); g.fillRoundedRectangle (t.withTop (pos).expanded (3.0f, 0), 5.0f);
+        g.setColour (col); g.fillRoundedRectangle (t.withTop (pos), 3.5f);
+    }
+    const float r = s.isMouseOverOrDragging() ? 9.0f : 7.5f;
+    g.setColour (pal::bgDeep.withAlpha (0.6f)); g.fillEllipse (cx - r - 1, pos - r, 2 * r + 2, 2 * r + 2);
+    g.setColour (col); g.fillEllipse (cx - r, pos - r, 2 * r, 2 * r);
+    g.setColour (juce::Colours::white.withAlpha (0.35f)); g.drawEllipse (cx - r + 0.5f, pos - r + 0.5f, 2 * r - 1, 2 * r - 1, 1.0f);
+}
+
+//==============================================================================
+BlendRing::BlendRing() : crest (juce::ImageCache::getFromMemory (BinaryData::crest_png, BinaryData::crest_pngSize)) { setTooltip ("The mix. Click an arc to edit that source"); }
+
+void BlendRing::setLevel (float level)
+{
+    const float t = juce::jlimit (0.0f, 1.0f, std::sqrt (level) * 1.3f);
+    glow += (t - glow) * (t > glow ? 0.6f : 0.12f);
+    if (std::abs (glow - shownGlow) > 0.015f) { shownGlow = glow; repaint(); }
+}
+
+int BlendRing::arcAt (juce::Point<float> p) const
+{
+    const auto d = p - getLocalBounds().toFloat().getCentre();
+    const float r = d.getDistanceFromOrigin(), R = (float) std::min (getWidth(), getHeight()) * 0.5f;
+    if (r < R * 0.68f || r > R) return -1;
+    const int n = (int) arcs.size();
+    const float a = std::atan2 (d.x, -d.y) / juce::MathConstants<float>::twoPi;
+    return ((int) std::floor (a * (float) n + 0.5f) % n + n) % n;
+}
+void BlendRing::mouseDown (const juce::MouseEvent& e) { const int i = arcAt (e.position); if (i >= 0 && onSelect) onSelect (i); }
+void BlendRing::mouseMove (const juce::MouseEvent& e) { setMouseCursor (arcAt (e.position) >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor); }
+
+void BlendRing::paint (juce::Graphics& g)
+{
+    const auto b = getLocalBounds().toFloat();
+    const auto c = b.getCentre();
+    const float R = std::min (b.getWidth(), b.getHeight()) * 0.5f - 5.0f;
+    // light behind the crest, breathing with the sound
+    juce::ColourGradient halo (juce::Colour (0xffc01a30).withAlpha (0.45f + 0.5f * glow), c.x, c.y, juce::Colours::transparentBlack, c.x, c.y - R, true);
+    halo.addColour (0.55, juce::Colour (0xff5a0a16).withAlpha (0.3f + 0.45f * glow));
+    g.setGradientFill (halo); g.fillEllipse (b.withSizeKeepingCentre (2 * R, 2 * R));
+    g.setColour (pal::silver.withAlpha (0.45f)); g.drawEllipse (b.withSizeKeepingCentre (2 * R, 2 * R), 1.2f);
+
+    const float r0 = R * 0.737f, r1 = R * 0.97f, half = juce::MathConstants<float>::pi / (float) arcs.size() - 0.028f;
+    auto slice = [&] (float a, float outer)
+    {
+        juce::Path p;
+        p.addCentredArc (c.x, c.y, outer, outer, 0, a - half, a + half, true);
+        p.addCentredArc (c.x, c.y, r0, r0, 0, a + half, a - half, false);
+        p.closeSubPath(); return p;
+    };
+    for (size_t i = 0; i < arcs.size(); ++i)
+    {
+        const float a = (float) i * juce::MathConstants<float>::twoPi / (float) arcs.size();
+        const bool sel = (int) i == selected;
+        const auto ghost = slice (a, r1);
+        g.setColour (juce::Colour (0x14ff8090)); g.fillPath (ghost);
+        g.setColour (sel ? pal::text.withAlpha (0.7f) : juce::Colour (0x3cff8090)); g.strokePath (ghost, juce::PathStrokeType (1.0f));
+        const float v = arcs[i].amount;
+        if (v < 0.004f) continue;
+        const auto fill = slice (a, r0 + 3.0f + v * (r1 - r0 - 3.0f));
+        g.setColour (arcs[i].colour.withAlpha (0.62f + 0.33f * v)); g.fillPath (fill);
+        g.setColour (sel ? pal::text : arcs[i].colour); g.strokePath (fill, juce::PathStrokeType (sel ? 1.6f : 1.0f));
+    }
+    const float ch = R * 1.36f, cw = ch * (float) crest.getWidth() / (float) std::max (1, crest.getHeight());
+    g.setOpacity (1.0f); g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+    g.drawImage (crest, b.withSizeKeepingCentre (cw, ch));
+}
+
+//==============================================================================
+// STEP SEQUENCER lane editor
+namespace
+{
+const char* const kLaneNames[StepLaneEditor::NumLanes] = { "GATE", "PAN", "FILTER", "PITCH", "DRONE", "CHANCE", "RATCHET", "REVERSE" };
+const juce::Colour kLaneColours[StepLaneEditor::NumLanes] = {
+    juce::Colour (0xffd9cfd1), juce::Colour (0xff4fd8e8), juce::Colour (0xff6be38a), juce::Colour (0xff9b6bff),
+    juce::Colour (0xffe8293f), juce::Colour (0xffa9c46c), juce::Colour (0xfff5a524), juce::Colour (0xffc9d4e6) };
+const char* const kLaneTips[StepLaneEditor::NumLanes] = {
+    "GATE: lit steps play, dark steps drop the volume by DEPTH",
+    "PAN: drag up for the right speaker, down for the left. Bounce the sound from side to side",
+    "FILTER: a resonant low-pass per step. Drag down to close it for a talking, wah-like sweep; top = open",
+    "PITCH: re-pitch the drone, sub and metal up to 12 semitones up or down on each step, for a melody out of one note",
+    "DRONE: hand a step to another drone type. Empty steps play the type set on the Drone source",
+    "CHANCE: how likely each step is to fire. A step that doesn't fire plays as an empty step in every lane",
+    "RATCHET: retrigger the step 2, 3 or 4 times (s-s-s-stutter)",
+    "REVERSE: lit steps play the moment just before them backwards" };
+const char* const kLaneHints[StepLaneEditor::NumLanes] = {
+    "Lit steps play, dark steps drop by DEPTH", "Up is right, down is left", "Drag down to close the filter", "Drag up or down, 12 semitones each way",
+    "Click a step to pick its drone, drag to copy it", "How often each step fires", "Drag up for more repeats", "Lit steps play backwards" };
+const char* const kLaneIdPrefix[StepLaneEditor::NumLanes] = { "gate", "seqPan", "seqCut", "seqPitch", "seqDrone", "seqChance", "seqRatchet", "seqRev" };
+// short tags for the DRONE lane's steps (index = drone type)
+const char* const kDroneTags[dread::kNumDroneTypes] = { "SAWS", "GRAVE", "PULSE", "HULL", "RUST", "MACHINE", "RITUAL", "CHOIR", "THROAT",
+                                                         "WRAITH", "VOID", "FLUTE", "ABYSS", "DESCENT", "GLASS", "SWARM", "RADIO" };
+// the drone types grouped by character (item order = parameter order)
+struct DroneGroup { const char* heading; int first, last; };
+constexpr DroneGroup kDroneGroups[] = { { "The original", 0, 0 }, { "Deep & heavy", 1, 3 }, { "Metal & machine", 4, 6 },
+                                        { "Voices & spirits", 7, 11 }, { "Dissonance", 12, 14 }, { "Swarms & static", 15, 16 } };
+}
+
+//==============================================================================
+TormentPanel::TormentPanel (TormentProcessor& p)
+    : proc (p), keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
     setLookAndFeel (&lnf);
-    setOpaque (true);
+    addAndMakeVisible (ring);
+    ring.onSelect = [this] (int i) { selectSound (i); };
 
-    auto sec = [&] (const juce::String& title, std::vector<Knob*> ks) { sections.push_back ({ title, std::move (ks), {} }); };
-    sec ("DRONE",  { makeKnob ("droneLevel", "Level"), makeKnob ("droneDetune", "Twist"), makeKnob ("droneFold", "Fold"), makeKnob ("droneSub", "Sub") });
-    sec ("METAL",  { makeKnob ("metalLevel", "Level"), makeKnob ("metalResonance", "Bow"), makeKnob ("metalTone", "Tone") });
-    sec ("AIR",    { makeKnob ("airLevel", "Level"), makeKnob ("airMotion", "Motion") });
-    sec ("MACROS", { makeKnob ("dread", "TORMENT", true), makeKnob ("torment", "CRUSH", true) });
-    sec ("FILTER / AMP", { makeKnob ("cutoff", "Cutoff"), makeKnob ("resonance", "Reso"), makeKnob ("envAmount", "Env"),
-                           makeKnob ("attack", "Attack"), makeKnob ("decay", "Decay"), makeKnob ("sustain", "Sustain"), makeKnob ("release", "Release") });
-    sec ("FX", { makeKnob ("ringMix", "Ring"), makeKnob ("ringFreq", "Ring Hz"), makeKnob ("wobble", "Wobble"),
-                 makeKnob ("delayMix", "Delay"), makeKnob ("delayFeedback", "Feedback"), makeKnob ("reverbMix", "Reverb"), makeKnob ("reverbSize", "Size") });
-    sec ("STEP SEQUENCER", { makeKnob ("gateDepth", "Depth"), makeKnob ("seqSteps", "Steps"), makeKnob ("seqSwing", "Swing") });
-    sec ("STING",  { makeKnob ("stingLevel", "Level"), makeKnob ("outputDb", "Output") });
-    sec ("BROKEN PIANO",   { makeKnob ("pianoLevel", "Level"), makeKnob ("pianoBreak", "Break") });
-    sec ("DEMON WHISPERS", { makeKnob ("whisperLevel", "Level"), makeKnob ("whisperDemon", "Demon") });
-    sec ("HELL'S BELLS",   { makeKnob ("bellLevel", "Level"), makeKnob ("bellSinister", "Sinister") });
-    sec ("DISTORTION",     { makeKnob ("distDrive", "Drive"), makeKnob ("distTone", "Tone"), makeKnob ("distMix", "Mix") });
-    sec ("RUSTY CHAINS",   { makeKnob ("chainLevel", "Level"), makeKnob ("chainRattle", "Rattle"), makeKnob ("chainRust", "Rust") });
-    sec ("TWISTED STRINGS", { makeKnob ("symphonyLevel", "Level"), makeKnob ("symphonyTwist", "Sinister") });
-    sec ("DEMENTED PIPE ORGAN", { makeKnob ("organLevel", "Level"), makeKnob ("organDement", "Dement"), makeKnob ("organStops", "Stops") });
-    sec ("GHOST PIANO", { makeKnob ("ghostLevel", "Level"), makeKnob ("ghostBreak", "Break") });
-    sec ("HEARTBEAT", { makeKnob ("heartLevel", "Level"), makeKnob ("heartRate", "Rate"), makeKnob ("heartPanic", "Panic") });
-
-    proc.refreshUserPresets();
-    rebuildPresetMenu();
-    presetBox.onChange = [this] { presetMenuChanged(); };
-    addAndMakeVisible (presetBox);
-    saveButton.setTooltip ("Save the current settings as a new preset");
-    saveButton.onClick = [this] { showSaveDialog(); };
-    addAndMakeVisible (saveButton);
-    hellButton.setName ("raiseHell");
-    hellButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-    hellButton.setTooltip ("Randomly (but musically) re-roll every effect for a new texture");
-    hellButton.onClick = [this]
+    // ---- THE SOURCES
+    using juce::Colour;
     {
-        const auto character = proc.raiseHell();
-        hellText = "HELL RAISED: " + character;
-        hellFade = 1.0f; flicker = 1.0f;
-        repaint();
-    };
-    addAndMakeVisible (hellButton);
-
-    gateRateBox.addItemList ({ "1/8", "1/16", "1/32", "1/16T" }, 1);
-    delayTimeBox.addItemList ({ "1/4", "1/8.", "1/8", "1/16" }, 1);
-    distTypeBox.addItemList ({ "Tube", "Tape", "Fuzz", "Wavefold", "Bitcrush", "Blown Speaker" }, 1);
-    stingTypeBox.addItemList ({ "Slam", "Shriek Stabs", "Sub Boom", "Metal Crash" }, 1);
-    // DRONE TYPE selector, grouped by character (item order = parameter order, so the headings don't shift indices)
-    {
-        struct G { const char* heading; int first, last; };
-        static constexpr G groups[] = { { "THE ORIGINAL", 0, 0 }, { "DEEP & HEAVY", 1, 3 }, { "METAL & MACHINE", 4, 6 },
-                                        { "VOICES & SPIRITS", 7, 11 }, { "DISSONANCE", 12, 14 }, { "SWARMS & STATIC", 15, 16 } };
-        for (const auto& gr : groups)
+        const Colour c (0xffe8293f);
+        addSound ("DRONE", "droneLevel", c, "The bed under everything. 17 engines, from classic saws to a choir of the damned.",
+                  { makeKnob ("droneDetune", "TWIST", c), makeKnob ("droneFold", "FOLD", c), makeKnob ("droneSub", "SUB", c) });
+        droneMenu.box.getProperties().set ("flat", false);
+        for (const auto& gr : kDroneGroups)
         {
-            droneTypeBox.addSectionHeading (gr.heading);
-            for (int t = gr.first; t <= gr.last; ++t) droneTypeBox.addItem (dread::droneTypeName (t), t + 1);
+            droneMenu.box.addSectionHeading (gr.heading);
+            for (int t = gr.first; t <= gr.last; ++t) droneMenu.box.addItem (dread::droneTypeName (t), t + 1);
         }
+        droneMenu.box.setTooltip ("DRONE TYPE: the engine behind the drone. Classic Saws is the original Torment drone");
+        addAndMakeVisible (droneMenu.box);
+        droneMenu.att = std::make_unique<Attach::ComboBoxAttachment> (proc.apvts, "droneType", droneMenu.box);
+        for (auto* b : { &dronePrev, &droneNext }) { b->getProperties().set ("solid", true); addAndMakeVisible (*b); }
+        dronePrev.onClick = [this] { stepDroneType (-1); };
+        droneNext.onClick = [this] { stepDroneType (1); };
+        dronePrev.setTooltip ("Previous drone type"); droneNext.setTooltip ("Next drone type");
+        sounds.back().hasMenu = true;
     }
-    droneTypeBox.setTooltip ("DRONE TYPE: the engine behind the drone. Classic Saws is the original Torment drone");
-    addAndMakeVisible (droneTypeBox);
-    droneTypeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "droneType", droneTypeBox);
-    for (auto* b : { &dronePrev, &droneNext }) { b->setName ("droneStep"); addAndMakeVisible (*b); }
-    dronePrev.onClick = [this] { stepDroneType (-1); };
-    droneNext.onClick = [this] { stepDroneType (+1); };
-    dronePrev.setTooltip ("Previous drone type"); droneNext.setTooltip ("Next drone type");
+    {
+        const Colour c (0xfff5a524);
+        addSound ("BROKEN PIANO", "pianoLevel", c, "A real piano body falling apart. Each key is always wrong the same way. Use a short Attack so it sounds struck.",
+                  { makeKnob ("pianoBreak", "BREAK", c) });
+    }
+    {
+        const Colour c (0xffc9d4e6);
+        addSound ("GHOST PIANO", "ghostLevel", c, "The original glassy piano, drifting out of tune. Layer it over the Broken Piano.",
+                  { makeKnob ("ghostBreak", "BREAK", c) });
+    }
+    {
+        const Colour c (0xff9b6bff);
+        addSound ("TWISTED STRINGS", "symphonyLevel", c, "A bowed string section that sours from warm and clean to sinister.",
+                  { makeKnob ("symphonyTwist", "SINISTER", c) });
+    }
+    {
+        const Colour c (0xff3d8bff);
+        addSound ("PIPE ORGAN", "organLevel", c, "A church organ going mad.",
+                  { makeKnob ("organDement", "DEMENT", c), makeKnob ("organStops", "STOPS", c) });
+    }
+    {
+        const Colour c (0xff8fb0c8);
+        addSound ("METAL", "metalLevel", c, "A bow dragged across a cymbal or a rusty rail.",
+                  { makeKnob ("metalResonance", "BOW", c), makeKnob ("metalTone", "TONE", c) });
+    }
+    {
+        const Colour c (0xff4fd8e8);
+        addSound ("AIR", "airLevel", c, "Wind. Motion also sets how fast the Demon Whispers talk.",
+                  { makeKnob ("airMotion", "MOTION", c) });
+    }
+    {
+        const Colour c (0xfff05fb0);
+        addSound ("DEMON WHISPERS", "whisperLevel", c, "Whispered gibberish all around you. Air's Motion sets how fast they talk.",
+                  { makeKnob ("whisperDemon", "DEMON", c) });
+    }
+    {
+        const Colour c (0xffe8d468);
+        addSound ("HELL'S BELLS", "bellLevel", c, "Church bells, from clean and well tuned to cursed. Set a long Release so they ring on.",
+                  { makeKnob ("bellSinister", "SINISTER", c) });
+    }
+    {
+        const Colour c (0xffa9c46c);
+        addSound ("RUSTY CHAINS", "chainLevel", c, "Clinking, dragging links. Lower keys swing heavier chain.",
+                  { makeKnob ("chainRattle", "RATTLE", c), makeKnob ("chainRust", "RUST", c) });
+    }
+    {
+        const Colour c (0xffff8a65);
+        addSound ("HEARTBEAT", "heartLevel", c, "A heart that speeds up the longer you hold the key.",
+                  { makeKnob ("heartRate", "RATE", c), makeKnob ("heartPanic", "PANIC", c) });
+    }
 
-    addAndMakeVisible (gateRateBox); addAndMakeVisible (delayTimeBox); addAndMakeVisible (distTypeBox); addAndMakeVisible (stingTypeBox);
-    stingTypeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "stingType", stingTypeBox);
-    gateRateAtt  = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "gateRate", gateRateBox);
-    delayTimeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "delayTime", delayTimeBox);
-    distTypeAtt  = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "distType", distTypeBox);
+    tormentKnob = makeKnob ("dread", "TORMENT", pal::blood);
+    crushKnob = makeKnob ("torment", "CRUSH", pal::silver);
 
+    // ---- EFFECTS
+    auto card = [this] (const char* title, std::vector<Knob*> ks, int span = 1, Menu* m = nullptr)
+    {
+        Card k; k.title = title; k.knobs = std::move (ks); k.span = span; if (m != nullptr) k.right = &m->box;
+        cards.push_back (std::move (k));
+    };
+    makeMenu (distMenu, "distType", { "Tube", "Tape", "Fuzz", "Wavefold", "Bitcrush", "Blown Speaker" },
+              "Tube (warm), Tape (soft), Fuzz (hard, octave-up buzz), Wavefold (metallic), Bitcrush (broken toy) or Blown Speaker (torn, cutting out)", true);
+    makeMenu (delayMenu, "delayTime", { "1/4", "1/8.", "1/8", "1/16" }, "Echo time, locked to your song's tempo", true);
+    makeMenu (stingMenu, "stingType", { "Slam", "Shriek Stabs", "Sub Boom", "Metal Crash" }, "The jumpscare that notes from C6 up play", true);
+    makeMenu (rateMenu, "gateRate", { "1/8", "1/16", "1/32", "1/16T" }, "How long each step is, locked to your song's tempo", false);
+    const Colour fc (0xff6be38a), ac (0xffc9d4e6), dc (0xffff6b2c), rc (0xffffc83d), wc (0xff25e0c0), ec (0xff4f86ff), vc (0xffd9b8ff), sc (0xffff4d78);
+    card ("FILTER / AMP", { makeKnob ("cutoff", "CUTOFF", fc), makeKnob ("resonance", "RESO", fc), makeKnob ("envAmount", "ENV", fc),
+                            makeKnob ("attack", "ATTACK", ac), makeKnob ("decay", "DECAY", ac), makeKnob ("sustain", "SUSTAIN", ac), makeKnob ("release", "RELEASE", ac) }, 2);
+    card ("DISTORT", { makeKnob ("distDrive", "DRIVE", dc), makeKnob ("distTone", "TONE", dc), makeKnob ("distMix", "MIX", dc) }, 1, &distMenu);
+    card ("RING MOD", { makeKnob ("ringMix", "MIX", rc), makeKnob ("ringFreq", "FREQ", rc) });
+    card ("WOBBLE", { makeKnob ("wobble", "DEPTH", wc) });
+    card ("DELAY", { makeKnob ("delayMix", "MIX", ec), makeKnob ("delayFeedback", "FEEDBACK", ec) }, 1, &delayMenu);
+    card ("REVERB", { makeKnob ("reverbMix", "MIX", vc), makeKnob ("reverbSize", "SIZE", vc) });
+    card ("STING", { makeKnob ("stingLevel", "LEVEL", sc) }, 1, &stingMenu);
+    zoneButton.setTooltip ("On, notes from C6 up play the jumpscare. Off, they play normal notes");
+    addAndMakeVisible (zoneButton);
+    zoneAtt = std::make_unique<Attach::ButtonAttachment> (proc.apvts, "stingZone", zoneButton);
+    cards.back().extra = &zoneButton;
+
+    // ---- STEP SEQUENCER, OUTPUT
+    seqButton.setTooltip ("Switch the step sequencer on (automatable)");
+    addAndMakeVisible (seqButton);
+    seqAtt = std::make_unique<Attach::ButtonAttachment> (proc.apvts, "seqOn", seqButton);
+    const std::pair<StatSlider*, const char*> stats[] = { { &depth, "gateDepth" }, { &steps, "seqSteps" }, { &swing, "seqSwing" } };
+    for (auto& [s, id] : stats)
+    {
+        addAndMakeVisible (*s); s->setTooltip (knobTip (id) + ". Drag to change, double-click to reset");
+        statAtts.push_back (std::make_unique<Attach::SliderAttachment> (proc.apvts, id, *s));
+        if (auto* prm = proc.apvts.getParameter (id)) s->setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
+    }
     laneEditor.setComponentID ("lanes");
     addAndMakeVisible (laneEditor);
-    addAndMakeVisible (seqOnButton);
-    seqOnAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "seqOn", seqOnButton);
-    seqOnButton.setTooltip ("Switch the step sequencer on. Off, Torment plays exactly as it did before");
-    gateRateBox.setTooltip ("How long each step is, locked to your song's tempo");
-    sections[6].knobs[0]->slider.setTooltip ("GATE lane: how far the dark (unlit) steps drop the volume");
-    sections[6].knobs[1]->slider.setTooltip ("Pattern length for every lane (steps past it are dimmed)");
-    sections[6].knobs[2]->slider.setTooltip ("Delays every second step for a shuffle: 0 = straight, about 67% = triplet swing");
-    addAndMakeVisible (stingZone);
-    stingZoneAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "stingZone", stingZone);
+    outKnob = makeKnob ("outputDb", "OUTPUT", pal::silver);
+    outKnob->label.setVisible (false);
+
+    // ---- presets
+    presetBox.getProperties().set ("preset", true);
+    presetBox.onPick = [this] (int id) { loadPreset (id - 1); };
+    presetBox.onChange = [this] { loadPreset (presetBox.getSelectedId() - 1); };   // the < > arrows
+    presetBox.onOpen = [this] { proc.rescanUserPresets(); rebuildPresetMenu(); };
+    addAndMakeVisible (presetBox);
+    prevButton.onClick = [this] { stepPreset (-1); };
+    nextButton.onClick = [this] { stepPreset (1); };
+    saveButton.onClick = [this] { promptSave(); };
+    deleteButton.onClick = [this] { confirmDelete(); };
+    openButton.onClick = [this] { openPresetFolder(); };
+    prevButton.setTooltip ("Previous preset"); nextButton.setTooltip ("Next preset"); saveButton.setTooltip ("Save these settings as your own preset");
+    deleteButton.setTooltip ("Delete this preset (only presets you saved yourself; it asks first)");
+   #if JUCE_MAC
+    openButton.setTooltip ("Open your user presets folder in Finder, to back up, share or add .dreadpreset files");
+   #else
+    openButton.setTooltip ("Open your user presets folder in Explorer, to back up, share or add .dreadpreset files");
+   #endif
+    for (auto* b : { &prevButton, &nextButton, &saveButton, &openButton, &deleteButton }) addAndMakeVisible (*b);
+    hellButton.getProperties().set ("hell", true);
+    hellButton.setTooltip ("Randomly (but musically) re-roll every effect for a new texture. Your sources stay as they are");
+    hellButton.onClick = [this] { hellText = "Hell raised: " + proc.raiseHell().toLowerCase(); hellFade = 1.0f; repaint (soundsArea); };
+    addAndMakeVisible (hellButton);
+    proc.rescanUserPresets();
+    rebuildPresetMenu();
 
     keyboard.setAvailableRange (24, 108);
     keyboard.setLowestVisibleKey (24);
-    keyboard.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffc9bc9f));
-    keyboard.setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff171210));
-    keyboard.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff4a3a2c));
-    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, pal::signal.withAlpha (0.8f));
-    keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, pal::rust.withAlpha (0.35f));
-    keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::black.withAlpha (0.6f));
-    keyboard.setColour (juce::MidiKeyboardComponent::upDownButtonBackgroundColourId, juce::Colour (0xff221b17));
-    keyboard.setColour (juce::MidiKeyboardComponent::upDownButtonArrowColourId, pal::paint);
+    keyboard.setScrollButtonsVisible (false);
+    keyboard.setOctaveForMiddleC (4);   // so the key labelled C6 is the first jumpscare key
+    keyboard.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffe4dcdd));
+    keyboard.setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff140b0d));
+    keyboard.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff5a464a));
+    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, pal::blood.withAlpha (0.8f));
+    keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, pal::blood.withAlpha (0.25f));
+    keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::black.withAlpha (0.5f));
+    keyboard.setColour (juce::MidiKeyboardComponent::textLabelColourId, juce::Colour (0xff5a464a));
     addAndMakeVisible (keyboard);
 
     addChildComponent (updateBadge);
-    updateBadge.setFont (tex::stencil (13.0f));
-    setSize (1120, 932);
-    startTimerHz (20);
+    updateBadge.setFont (fnt::bold (10.5f, 0.05f));
+    setSize (kW, kH);
+    selectLoudest();
+    startTimerHz (30);
 }
 
-TormentEditor::~TormentEditor() { dialog.reset(); setLookAndFeel (nullptr); }
-
-//==============================================================================
-void TormentEditor::rebuildPresetMenu()
+TormentPanel::~TormentPanel()
 {
-    presetBox.clear (juce::dontSendNotification);
-    const int f = proc.getNumFactoryPresets();
-    presetBox.addSectionHeading ("FACTORY PRESETS");
-    for (int i = 0; i < f; ++i)
-    {
-        if (proc.getProgramName (i) == "Grave Pressure") { presetBox.addSeparator(); presetBox.addSectionHeading ("DRONE TYPES"); }
-        if (proc.getProgramName (i) == "Shifting Spirits") { presetBox.addSeparator(); presetBox.addSectionHeading ("STEP SEQUENCER"); }
-        presetBox.addItem (proc.getProgramName (i), i + 1);
-    }
-    const auto user = proc.getUserPresetNames();
-    presetBox.addSeparator();
-    presetBox.addSectionHeading ("USER PRESETS");
-    if (user.isEmpty()) presetBox.addItem ("(none yet: click SAVE)", 8999), presetBox.setItemEnabled (8999, false);
-    for (int i = 0; i < user.size(); ++i) presetBox.addItem (user[i], f + i + 1);
-    presetBox.addSeparator();
-    presetBox.addItem ("Delete current user preset...", kDeleteId);
-    presetBox.setItemEnabled (kDeleteId, proc.isUserPreset (proc.getCurrentProgram()));
-    presetBox.addItem ("Refresh preset list", kRefreshId);
-    presetBox.addItem ("Show presets folder", kShowFolderId);
-    lastPresetId = proc.getCurrentProgram() + 1;
-    presetBox.setSelectedId (lastPresetId, juce::dontSendNotification);
+    for (auto& s : sounds) s.strip->fader.setLookAndFeel (nullptr);
+    setLookAndFeel (nullptr);
 }
 
-void TormentEditor::stepDroneType (int delta)
+juce::String TormentPanel::knobTip (const juce::String& id)
+{
+    static const std::map<juce::String, juce::String> tips {
+        { "droneDetune", "Makes the drone more wrong in its own way: out of tune, sagging, stalling, beating" },
+        { "droneFold", "Wavefolding: harsh, buzzy overtones" },
+        { "droneSub", "A pure tone one octave below, for rumble" },
+        { "pianoBreak", "From an in-tune piano to sour strings, buzzing, missing strings and dead keys" },
+        { "ghostBreak", "Pulls keys out of tune, drops overtones, adds rattle and dead keys" },
+        { "symphonyTwist", "From a clean, warm section to sliding, scratching players and clashing notes" },
+        { "organDement", "Pulls the pipes out of tune, starves them of wind and lets a wrong pipe moan" },
+        { "organStops", "Pulls out more ranks of pipes: low = soft flute, high = full organ with growling reeds" },
+        { "metalResonance", "How long the metal rings: low = short and scraped, high = sings and sustains" },
+        { "metalTone", "Low = dark and dull, high = bright and shrill" },
+        { "airMotion", "How fast the gusts rise and fall, and how fast the Demon Whispers talk" },
+        { "whisperDemon", "From people whispering to deep throats with a guttural growl" },
+        { "bellSinister", "From a clean church bell to cursed tuning, a doom sub-octave and sinking pitch" },
+        { "chainRattle", "Low = a few slow clinks, high = frantic shaking" },
+        { "chainRust", "Low = bright, ringing links, high = dull, crusty links with scraping" },
+        { "heartRate", "Beats per minute" },
+        { "heartPanic", "How much the heart races, pounds and skips the longer you hold the key" },
+        { "dread", "The \"make it worse\" knob: seasick drift, darker filter, ring mod, sub, whispers, wobble and a bigger room" },
+        { "torment", "Adds low-end weight, then crushes everything with heavy saturation" },
+        { "cutoff", "Brightness. Turn it down for a muffled, from-another-room sound" },
+        { "resonance", "A whistling, nasal peak at the cutoff" },
+        { "envAmount", "Opens the filter as each note starts, then closes it again" },
+        { "attack", "Fade-in time: short = a hit, long = a swell" },
+        { "decay", "How quickly the note drops to the sustain level" },
+        { "sustain", "The level held while you keep the key down" },
+        { "release", "How long the note rings after you let go" },
+        { "distDrive", "Distortion amount (0 = off); pick the type in the menu" },
+        { "distTone", "Darkens the distorted sound to tame harshness" },
+        { "distMix", "Blend of clean and distorted sound" },
+        { "ringMix", "Ring modulator amount: clangy, robotic" },
+        { "ringFreq", "Ring mod speed: 20 to 60 Hz throbs, higher turns metallic" },
+        { "wobble", "Warped-tape pitch warble" },
+        { "delayMix", "Echo level. Echoes bounce left and right" },
+        { "delayFeedback", "How many times the echo repeats" },
+        { "reverbMix", "How much room you hear" },
+        { "reverbSize", "How big the room is. High = huge, cavernous tails" },
+        { "stingLevel", "How loud the jumpscares are" },
+        { "outputDb", "Master volume" },
+        { "gateDepth", "GATE lane: how far the dark (unlit) steps drop the volume" },
+        { "seqSteps", "Pattern length for every lane (steps past it are dimmed)" },
+        { "seqSwing", "Delays every second step for a shuffle: 0 = straight, about 67% = triplet swing" }
+    };
+    auto it = tips.find (id);
+    return it != tips.end() ? it->second : juce::String();
+}
+
+TormentPanel::Knob* TormentPanel::makeKnob (const juce::String& id, const juce::String& text, juce::Colour c)
+{
+    auto k = std::make_unique<Knob>();
+    k->slider.setColour (juce::Slider::rotarySliderFillColourId, c);
+    k->slider.setMouseDragSensitivity (220);
+    k->label.setText (text, juce::dontSendNotification);
+    k->label.setJustificationType (juce::Justification::centred);
+    k->label.setFont (fnt::ui (10.5f, 0.04f));
+    k->label.setBorderSize ({});
+    k->label.setMinimumHorizontalScale (0.75f);
+    k->label.setInterceptsMouseClicks (false, false);
+    addAndMakeVisible (k->slider); addAndMakeVisible (k->label);
+    k->slider.lookAndFeelChanged(); // rebuild the value box in our own style
+    k->att = std::make_unique<Attach::SliderAttachment> (proc.apvts, id, k->slider);
+    k->slider.setTooltip (knobTip (id));
+    k->slider.setTitle (text);
+    if (auto* prm = proc.apvts.getParameter (id))
+        k->slider.setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
+    knobs.push_back (std::move (k));
+    return knobs.back().get();
+}
+
+void TormentPanel::makeMenu (Menu& m, const juce::String& id, const juce::StringArray& items, const juce::String& tip, bool flat)
+{
+    m.box.getProperties().set ("flat", flat);
+    m.box.addItemList (items, 1);
+    m.box.setTooltip (tip);
+    addAndMakeVisible (m.box);
+    m.att = std::make_unique<Attach::ComboBoxAttachment> (proc.apvts, id, m.box);
+}
+
+void TormentPanel::addSound (const juce::String& title, const juce::String& levelId, juce::Colour c, const juce::String& blurb, std::vector<Knob*> ks)
+{
+    const int index = (int) sounds.size();
+    Sound s;
+    s.title = title; s.blurb = blurb; s.colour = c; s.knobs = std::move (ks);
+    s.strip = std::make_unique<SoundStrip> (title, c);
+    s.strip->onSelect = [this, index] { selectSound (index); };
+    auto& f = s.strip->fader;
+    f.setTitle (s.title + " level");
+    f.setTooltip ("How loud " + s.title + " is. Click its name for its own controls");
+    s.att = std::make_unique<Attach::SliderAttachment> (proc.apvts, levelId, f);
+    f.setDoubleClickReturnValue (true, 0.0);
+    f.onDragStart = [this, index] { selectSound (index); };
+    f.onValueChange = [this, index]
+    {
+        auto& snd = sounds[(size_t) index];
+        snd.strip->repaint();
+        if ((size_t) index < ring.arcs.size()) { ring.arcs[(size_t) index].amount = (float) snd.strip->fader.getValue(); ring.repaint(); }
+        if (index == selected) repaint (editArea.withHeight (60));
+    };
+    addAndMakeVisible (*s.strip);
+    ring.arcs.push_back ({ c, (float) f.getValue() });
+    sounds.push_back (std::move (s));
+}
+
+void TormentPanel::selectSound (int index)
+{
+    selected = juce::jlimit (0, (int) sounds.size() - 1, index);
+    for (int i = 0; i < (int) sounds.size(); ++i)
+    {
+        auto& s = sounds[(size_t) i];
+        const bool on = i == selected;
+        if (s.strip->selected != on) { s.strip->selected = on; s.strip->repaint(); }
+        for (auto* k : s.knobs) { k->slider.setVisible (on); k->label.setVisible (on); }
+    }
+    const bool drone = sounds[(size_t) selected].hasMenu;
+    droneMenu.box.setVisible (drone); dronePrev.setVisible (drone); droneNext.setVisible (drone);
+    ring.selected = selected; ring.repaint();
+    repaint (editArea);
+}
+
+// opens on (and presets jump to) the loudest source, so there's something to tweak
+void TormentPanel::selectLoudest()
+{
+    int loudest = 0;
+    for (int i = 1; i < (int) sounds.size(); ++i)
+        if (sounds[(size_t) i].strip->fader.getValue() > sounds[(size_t) loudest].strip->fader.getValue() + 1e-6) loudest = i;
+    selectSound (loudest);
+}
+
+void TormentPanel::stepDroneType (int delta)
 {
     if (auto* p = proc.apvts.getParameter ("droneType"))
     {
@@ -536,506 +661,436 @@ void TormentEditor::stepDroneType (int delta)
     }
 }
 
-void TormentEditor::presetMenuChanged()
+void TormentPanel::placeKnob (Knob& k, juce::Rectangle<int> cell, int dial)
 {
-    const int id = presetBox.getSelectedId();
-    if (id <= 0) return;
-    if (id == kShowFolderId || id == kDeleteId || id == kRefreshId)
+    if (k.slider.getProperties()["side"])
     {
-        presetBox.setSelectedId (lastPresetId, juce::dontSendNotification);   // keep showing the real preset
-        if (id == kShowFolderId)
-        {
-            auto folder = TormentProcessor::getUserPresetFolder();
-            folder.createDirectory();
-            folder.startAsProcess();
-        }
-        else if (id == kRefreshId)
-        {
-            proc.refreshUserPresets(); rebuildPresetMenu();
-        }
-        else
-        {
-            const int prog = proc.getCurrentProgram();
-            const auto name = proc.getProgramName (prog);
-            showConfirm ("Delete Preset", "Delete the user preset \"" + name + "\"?\nThis can't be undone.", "Delete",
-                         [this, prog] { proc.deleteUserPreset (prog); rebuildPresetMenu(); });
-        }
+        k.slider.setBounds (cell);
+        k.label.setJustificationType (juce::Justification::centredLeft);
+        k.label.setBounds (cell.withTrimmedLeft (cell.getHeight() + 4).withHeight (cell.getHeight() / 2));
         return;
     }
-    lastPresetId = id;
-    proc.loadProgram (id - 1);
-    presetBox.setItemEnabled (kDeleteId, proc.isUserPreset (id - 1));
+    const auto r = cell.withHeight (dial + 26);
+    k.slider.setBounds (r);
+    k.label.setBounds (r.withTrimmedTop (dial).withHeight (13));
 }
 
-void TormentEditor::closeDialog()
+void TormentPanel::resized()
 {
-    // defer deletion: we're usually inside the dialog's own button callback
-    juce::Component::SafePointer<TormentEditor> safe (this);
-    juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->dialog.reset(); });
-}
-
-void TormentEditor::showSaveDialog()
-{
-    if (dialog != nullptr) return;
-    const auto cur = proc.getProgramName (proc.getCurrentProgram());
-    dialog = std::make_unique<juce::AlertWindow> ("SAVE PRESET", "Name your preset:", juce::MessageBoxIconType::NoIcon, this);
-    dialog->setLookAndFeel (&lnf);
-    dialog->addTextEditor ("name", proc.isUserPreset (proc.getCurrentProgram()) ? cur : juce::String(), "Preset name");
-    if (auto* te = dialog->getTextEditor ("name")) { te->setFont (tex::plainBold (15.0f)); te->setInputRestrictions (60); }
-    dialog->addButton ("SAVE", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    dialog->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    addAndMakeVisible (*dialog);
-    dialog->setCentrePosition (getLocalBounds().getCentre());
-    juce::Component::SafePointer<TormentEditor> safe (this);
-    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe] (int result)
+    // header
+    presetArea = { 392, 35, 490, 40 };
     {
-        if (safe == nullptr || safe->dialog == nullptr) return;
-        const auto name = safe->dialog->getTextEditorContents ("name").trim();
-        safe->closeDialog();
-        if (result != 1 || name.isEmpty()) return;
-
-        auto doSave = [safe, name]
-        {
-            if (safe == nullptr) return;
-            if (! safe->proc.saveUserPreset (name))
-                safe->showConfirm ("SAVE FAILED", "Couldn't write the preset file to:\n" + TormentProcessor::getUserPresetFolder().getFullPathName(), "OK", {});
-            safe->rebuildPresetMenu();
-        };
-        if (safe->proc.userPresetExists (name))
-            juce::MessageManager::callAsync ([safe, name, doSave] { if (safe != nullptr)
-                safe->showConfirm ("PRESET EXISTS", "A preset named \"" + name + "\" already exists.\nReplace it?", "Replace", doSave); });
-        else
-            juce::MessageManager::callAsync (doSave);
-    }), false);
-    if (auto* te = dialog->getTextEditor ("name")) { te->grabKeyboardFocus(); te->selectAll(); }
-}
-
-void TormentEditor::showConfirm (const juce::String& title, const juce::String& message, const juce::String& okText, std::function<void()> onOk)
-{
-    if (dialog != nullptr) return;
-    dialog = std::make_unique<juce::AlertWindow> (title, message, juce::MessageBoxIconType::NoIcon, this);
-    dialog->setLookAndFeel (&lnf);
-    dialog->addButton (okText.toUpperCase(), 1, juce::KeyPress (juce::KeyPress::returnKey));
-    if (onOk) dialog->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    addAndMakeVisible (*dialog);
-    dialog->setCentrePosition (getLocalBounds().getCentre());
-    juce::Component::SafePointer<TormentEditor> safe (this);
-    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe, onOk] (int result)
-    {
-        if (safe == nullptr) return;
-        safe->closeDialog();
-        if (result == 1 && onOk) juce::MessageManager::callAsync (onOk);   // runs after the dialog is gone
-    }), false);
-}
-
-TormentEditor::Knob* TormentEditor::makeKnob (const juce::String& id, const juce::String& text, bool big)
-{
-    auto k = std::make_unique<Knob>();
-    k->big = big;
-    k->slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 15);
-    k->slider.setColour (juce::Slider::textBoxTextColourId, pal::paintDim);
-    k->slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    k->slider.setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-    k->slider.setColour (juce::Slider::textBoxHighlightColourId, pal::rust.withAlpha (0.5f));
-    k->label.setText (text.toUpperCase(), juce::dontSendNotification);
-    k->label.setJustificationType (juce::Justification::centred);
-    k->label.setFont (big ? tex::stencil (19.0f).withExtraKerningFactor (0.08f) : tex::plainBold (11.0f).withExtraKerningFactor (0.06f));
-    k->label.setColour (juce::Label::textColourId, big ? pal::paint : pal::paintDim);
-    addAndMakeVisible (k->slider); addAndMakeVisible (k->label);
-    k->att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, k->slider);
-    knobs.push_back (std::move (k));
-    return knobs.back().get();
-}
-
-void TormentEditor::layoutSection (Section& s, juce::Rectangle<int> area)
-{
-    s.bounds = area;
-    auto inner = area.reduced (10).withTrimmedTop (18);
-    if (s.knobs.empty()) return;
-    const int w = inner.getWidth() / (int) s.knobs.size();
-    for (auto* k : s.knobs)
-    {
-        auto cell = inner.removeFromLeft (w);
-        k->label.setBounds (cell.removeFromTop (k->big ? 22 : 15));
-        k->slider.setBounds (cell);
+        auto r = presetArea.reduced (4);
+        prevButton.setBounds (r.removeFromLeft (32));
+        deleteButton.setBounds (r.removeFromRight (70)); openButton.setBounds (r.removeFromRight (56)); saveButton.setBounds (r.removeFromRight (56));
+        r.removeFromRight (8);
+        nextButton.setBounds (r.removeFromRight (32));
+        presetBox.setBounds (r);
     }
-}
+    hellButton.setBounds (896, 35, 156, 40);
+    updateBadge.setBounds (896, 80, 156, 20);
 
-void TormentEditor::resized()
-{
-    // header, laid out like Cutthroat / Dominatrix: [emblem + title] [Castle Danger plate] [preset block]
-    const int W = getWidth();
-    emblemArea = { 18, 12, 86, 86 };
-    logoArea   = { 116, 10, 330, 66 };
-    presetArea = { W - 18 - 262, 14, 262, 86 };
-    presetBox.setBounds (presetArea.getX(), 36, presetArea.getWidth(), 26);
-    hellButton.setBounds (presetArea.getX(), 70, 150, 26);
-    saveButton.setBounds (presetArea.getX() + 156, 70, presetArea.getWidth() - 156, 26);
+    // the crest and macros, the source faders
+    ringArea   = { 20, 106, 300, 316 };
+    soundsArea = { 334, 106, 886, 316 };
+    ring.setBounds (ringArea.getX() + 24, ringArea.getY() + 5, 252, 252);
     {
-        const int left = logoArea.getRight() + 16, right = presetArea.getX() - 18;
-        const int bw = juce::jmin (300, right - left);
-        badgeArea = { (left + right - bw) / 2, 14, bw, 86 };
-        crestArea = { badgeArea.getX() + 8, 19, 76, 76 };
-        updateBadge.setBounds (crestArea.getRight() + 6, badgeArea.getY() + 57, badgeArea.getRight() - crestArea.getRight() - 14, 18);   // over "WE MAKE MUSIC"
-    }
-    stripeArea = { 0, 110, W, 10 };
-    auto r = getLocalBounds().reduced (14);
-    r.removeFromTop (114);
-
-
-    keyboard.setBounds (r.removeFromBottom (60));
-    keyboard.setKeyWidth ((float) keyboard.getWidth() / 50.0f);
-    r.removeFromBottom (10);
-
-    const int gap = 9;
-    const int gateH = 156;
-    auto rowGate = r.removeFromBottom (gateH); r.removeFromBottom (gap);
-    const int rowH = (r.getHeight() - gap * 3) / 4;
-    auto rowSrcA = r.removeFromTop (rowH); r.removeFromTop (gap);
-    auto rowSrcB = r.removeFromTop (rowH); r.removeFromTop (gap);
-    auto rowShape = r.removeFromTop (rowH); r.removeFromTop (gap);
-    auto rowFx = r;
-
-    auto splitRow = [gap] (juce::Rectangle<int> row, std::vector<float> weights)
-    {
-        std::vector<juce::Rectangle<int>> out; float total = 0; for (auto w : weights) total += w;
-        const int avail = row.getWidth() - gap * (int) (weights.size() - 1);
-        for (size_t i = 0; i < weights.size(); ++i)
+        auto r = ringArea.withTrimmedTop (260).withHeight (46).reduced (14, 0);
+        const int w = r.getWidth() / 2;
+        for (auto* k : { tormentKnob, crushKnob })
         {
-            out.push_back (i + 1 == weights.size() ? row : row.removeFromLeft ((int) ((float) avail * weights[i] / total)));
-            row.removeFromLeft (gap);
+            k->slider.getProperties().set ("side", true); k->slider.lookAndFeelChanged();
+            k->label.setFont (fnt::title (12.0f, 0.06f));
+            placeKnob (*k, r.removeFromLeft (w), 0);
         }
-        return out;
+    }
+    {
+        auto r = soundsArea.reduced (16, 14).withTrimmedTop (32);
+        const int n = (int) sounds.size(), gap = 6;
+        const float w = (float) (r.getWidth() - gap * (n - 1)) / (float) n;
+        for (int i = 0; i < n; ++i)
+            sounds[(size_t) i].strip->setBounds (juce::Rectangle<float> ((float) r.getX() + (float) i * (w + (float) gap), (float) r.getY(), w, (float) r.getHeight()).toNearestInt());
+    }
+
+    // the selected source, effects
+    editArea = { 20, 436, 300, 264 };
+    fxArea   = { 334, 436, 886, 264 };
+    for (auto& s : sounds)
+    {
+        auto r = editArea.reduced (16, 0).withTrimmedTop (s.hasMenu ? 98 : 70);
+        const int w = r.getWidth() / 3;
+        for (size_t i = 0; i < s.knobs.size(); ++i) placeKnob (*s.knobs[i], { r.getX() + (int) i * w, r.getY(), w, 80 }, s.hasMenu ? 48 : 54);
+    }
+    {
+        auto r = editArea.reduced (16, 0).withTrimmedTop (62).withHeight (28);
+        droneNext.setBounds (r.removeFromRight (30)); dronePrev.setBounds (r.removeFromRight (30)); r.removeFromRight (4);
+        droneMenu.box.setBounds (r);
+    }
+    {
+        auto r = fxArea.reduced (16, 0).withTrimmedTop (42).withTrimmedBottom (12);
+        const float gap = 8.0f, w = ((float) r.getWidth() - 3 * gap) / 4.0f, h = ((float) r.getHeight() - gap) / 2.0f;
+        int slot = 0;
+        for (auto& c : cards)
+        {
+            c.bounds = juce::Rectangle<float> ((float) r.getX() + (float) (slot % 4) * (w + gap), (float) r.getY() + (float) (slot / 4) * (h + gap),
+                                               w * (float) c.span + gap * (float) (c.span - 1), h).toNearestInt();
+            slot += c.span;
+            if (c.right != nullptr) c.right->setBounds (c.bounds.getRight() - 106, c.bounds.getY() + 5, 100, 18);
+            auto k = c.bounds.reduced (6, 0).withTrimmedTop (27);
+            if (c.extra != nullptr) c.extra->setBounds (k.removeFromRight (92).withHeight (24).translated (-8, 10));
+            const int cw = k.getWidth() / (int) c.knobs.size();
+            for (auto* kn : c.knobs) placeKnob (*kn, k.removeFromLeft (cw), 43);
+        }
+    }
+
+    // sequencer, output, keyboard
+    seqArea = { 20, 714, 886, 228 };
+    outArea = { 920, 714, 300, 228 };
+    {
+        auto r = seqArea.reduced (16, 12);
+        auto row = r.removeFromTop (24);
+        row.removeFromLeft ((int) fnt::width (fnt::title (16.0f), "Step Sequencer") + 14);
+        seqButton.setBounds (row.removeFromLeft (44)); row.removeFromLeft (10);
+        rateMenu.box.setBounds (row.removeFromLeft (74));
+        for (auto* s : { &swing, &steps, &depth }) { s->setBounds (row.removeFromRight (s->idealWidth())); row.removeFromRight (6); }
+        r.removeFromTop (8);
+        laneEditor.setBounds (r);
+    }
+    {
+        auto r = outArea.reduced (16, 12);
+        meterArea = r.removeFromRight (40);
+        r.removeFromTop (30);
+        placeKnob (*outKnob, r.withSizeKeepingCentre (130, 136), 110);
+    }
+    keyboard.setBounds (20, 956, 1200, 72);
+    keyboard.setKeyWidth (1200.0f / 50.0f);
+}
+
+void TormentPanel::paint (juce::Graphics& g)
+{
+    {
+        juce::ColourGradient bg (pal::bgRed, 200.0f, 230.0f, pal::bgDeep, 1180.0f, 560.0f, true);
+        bg.addColour (0.5, pal::bgMid);
+        g.setGradientFill (bg); g.fillAll();
+    }
+    // header
+    g.setColour (pal::text); g.setFont (fnt::title (46.0f, 0.14f));
+    g.drawText ("TORMENT", 21, 18, 360, 56, juce::Justification::centredLeft, false);
+    const auto tag = fnt::ui (11.0f, 0.3f);
+    g.setFont (tag); g.setColour (pal::rose);
+    g.drawText ("HORROR TEXTURE DESIGNER", 24, 72, 300, 18, juce::Justification::centredLeft, false);
+    g.setFont (fnt::ui (11.0f, 0.08f)); g.setColour (pal::dim);
+    g.drawText ("v" + juce::String (JucePlugin_VersionString), 24 + (int) fnt::width (tag, "HORROR TEXTURE DESIGNER") + 6, 72, 80, 18, juce::Justification::centredLeft, false);
+
+    g.setColour (pal::panel); g.fillRoundedRectangle (presetArea.toFloat(), 20.0f);
+    g.setColour (pal::lineHot.withMultipliedAlpha (0.7f)); g.drawRoundedRectangle (presetArea.toFloat().reduced (0.5f), 20.0f, 1.0f);
+    g.setColour (pal::line); g.fillRect (nextButton.getRight() + 3, presetArea.getY() + 10, 1, 20);
+
+    g.setColour (pal::text); g.setFont (fnt::title (16.0f, 0.04f));
+    g.drawText ("Castle Danger", 1070, 38, 150, 20, juce::Justification::centredRight, false);
+    g.setColour (pal::muted); g.setFont (fnt::ui (9.5f, 0.28f));
+    g.drawText ("MUSIC COMPANY", 1080, 57, 143, 14, juce::Justification::centredRight, false);
+
+    for (auto& a : { ringArea, soundsArea, editArea, fxArea, seqArea, outArea }) drawPanel (g, a);
+    auto heading = [&g] (const char* t, juce::Rectangle<int> a)
+    {
+        g.setColour (pal::silver); g.setFont (fnt::title (16.0f));
+        g.drawText (t, a.getX() + 16, a.getY() + 12, a.getWidth() - 32, 24, juce::Justification::centredLeft, false);
+        return a.getX() + 16 + (int) fnt::width (fnt::title (16.0f), t) + 14;
     };
-    // section indices: 0 drone, 1 metal, 2 air, 3 macros, 4 filter, 5 fx, 6 gate, 7 sting,
-    //                  8 piano, 9 whispers, 10 hell's bells, 11 distortion, 12 chains, 13 twisted strings, 14 organ, 15 ghost piano, 16 heartbeat
-
-    // SOUND SOURCES
-    // row A: drone, broken piano, twisted symphony, demented pipe organ
-    auto a = splitRow (rowSrcA, { 4, 2.2f, 2.2f, 2.5f, 3.3f });
-    layoutSection (sections[0], a[0]); layoutSection (sections[8], a[1]); layoutSection (sections[15], a[2]);
-    layoutSection (sections[13], a[3]); layoutSection (sections[14], a[4]);
-    // row B: metal, air, demon whispers, hell's bells, rusty chains, heartbeat
-    auto b = splitRow (rowSrcB, { 2.9f, 2, 2.6f, 2, 2.9f, 2.9f });
-    layoutSection (sections[1], b[0]); layoutSection (sections[2], b[1]); layoutSection (sections[9], b[2]);
-    layoutSection (sections[10], b[3]); layoutSection (sections[12], b[4]); layoutSection (sections[16], b[5]);
-
-    // SHAPING: filter/amp, distortion, macros
-    auto c = splitRow (rowShape, { 7, 3.4f, 2.8f });
-    layoutSection (sections[4], c[0]); layoutSection (sections[11], c[1]); layoutSection (sections[3], c[2]);
-
-    // EFFECTS + sting/output
-    auto d = splitRow (rowFx, { 7, 2.6f });
-    layoutSection (sections[5], d[0]);
-    auto st = d[1];
-    sections[7].bounds = st;
-    auto sInner = st.reduced (10).withTrimmedTop (18);
-    stingZone.setBounds (sInner.removeFromBottom (20));
-    const int kw = sInner.getWidth() / 2;
-    for (auto* k : sections[7].knobs)
+    heading ("The Sources", soundsArea);
     {
-        auto cell = sInner.removeFromLeft (kw);
-        k->label.setBounds (cell.removeFromTop (15));
-        k->slider.setBounds (cell);
+        const auto r = soundsArea.withHeight (24).translated (-16, 12).toFloat();
+        const float hell = juce::jlimit (0.0f, 1.0f, hellFade * 3.0f);   // holds, then fades
+        if (hell > 0.0f) { g.setColour (pal::rose.withAlpha (hell)); g.setFont (fnt::title (14.0f, 0.04f)); g.drawText (hellText, r, juce::Justification::centredRight, false); }
+        else             { g.setColour (pal::muted); g.setFont (fnt::ui (11.0f)); g.drawText ("Stack any of them. 0% is off. Click one to edit it.", r, juce::Justification::centredRight, false); }
+    }
+    {
+        const int x = heading ("Effects", fxArea);
+        g.setGradientFill (juce::ColourGradient (pal::lineHot, (float) x, 0, juce::Colours::transparentBlack, (float) fxArea.getRight() - 16.0f, 0, false));
+        g.fillRect (x, fxArea.getY() + 24, fxArea.getRight() - 16 - x, 1);
+    }
+    heading ("Step Sequencer", seqArea); heading ("Output", outArea);
+
+    // the selected source
+    if (juce::isPositiveAndBelow (selected, (int) sounds.size()))
+    {
+        const auto& s = sounds[(size_t) selected];
+        auto r = editArea.reduced (16, 12);
+        g.setColour (pal::muted); g.setFont (fnt::ui (10.0f, 0.24f)); g.drawText ("EDITING", r.getX(), r.getY(), 100, 13, juce::Justification::centredLeft, false);
+        const auto pct = juce::String (juce::roundToInt (s.strip->fader.getValue() * 100.0)) + "%";
+        g.setFont (fnt::mono (12.0f)); g.setColour (pal::text); g.drawText (pct, r.getRight() - 40, r.getY() - 2, 40, 18, juce::Justification::centredRight, false);
+        g.setColour (pal::muted); g.drawText ("LEVEL", r.getRight() - (int) fnt::width (fnt::mono (12.0f), pct) - 46, r.getY() - 2, 54, 18, juce::Justification::centredLeft, false);
+        g.setColour (s.colour); g.setFont (fnt::title (21.0f, 0.0f)); g.drawFittedText (s.title, r.getX(), r.getY() + 15, r.getWidth(), 28, juce::Justification::centredLeft, 1, 0.8f);
+        const int y = editArea.getY() + (s.hasMenu ? 184 : 166);
+        g.setColour (pal::line); g.fillRect (r.getX(), y, r.getWidth(), 1);
+        juce::AttributedString t; t.append (s.blurb, fnt::ui (12.5f), juce::Colour (0xffc9bcbf)); t.setLineSpacing (3.0f);
+        t.draw (g, juce::Rectangle<int> (r.getX(), y + 11, r.getWidth(), editArea.getBottom() - y - 14).toFloat());
     }
 
-    // STEP SEQUENCER: full width. ON + RATE in the header, DEPTH / STEPS / SWING on the left, the lane editor right
-    sections[6].bounds = rowGate;
-    seqOnButton.setBounds (rowGate.getRight() - 70, rowGate.getY() + 5, 60, 22);
-    gateRateBox.setBounds (seqOnButton.getX() - 88, rowGate.getY() + 6, 80, 20);
+    for (auto& c : cards)
     {
-        auto gInner = rowGate.reduced (10).withTrimmedTop (22);
-        auto knobCol = gInner.removeFromLeft (222).withTrimmedTop (14).withTrimmedBottom (10);
-        gInner.removeFromLeft (12);
-        const int kw = knobCol.getWidth() / 3;
-        for (auto* k : sections[6].knobs)
-        {
-            auto cell = knobCol.removeFromLeft (kw);
-            k->label.setBounds (cell.removeFromTop (15));
-            k->slider.setBounds (cell);
-        }
-        laneEditor.setBounds (gInner);
+        const auto r = c.bounds.toFloat();
+        g.setColour (pal::card); g.fillRoundedRectangle (r, 12.0f);
+        g.setColour (pal::lineSoft); g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.0f);
+        g.setColour (pal::text); g.setFont (fnt::bold (10.5f, 0.12f));
+        g.drawText (c.title, c.bounds.getX() + 9, c.bounds.getY() + 7, 150, 14, juce::Justification::centredLeft, false);
     }
 
-    // header-row menus
-    auto fx = sections[5].bounds;
-    delayTimeBox.setBounds (fx.getRight() - 86, fx.getY() + 6, 74, 20);
-    auto ds = sections[11].bounds;
-    distTypeBox.setBounds (ds.getRight() - 120, ds.getY() + 6, 108, 20);
-    stingTypeBox.setBounds (st.getRight() - 122, st.getY() + 6, 110, 20);
-    auto dn = sections[0].bounds;
-    droneNext.setBounds (dn.getRight() - 32, dn.getY() + 6, 20, 20);
-    dronePrev.setBounds (dn.getRight() - 54, dn.getY() + 6, 20, 20);
-    droneTypeBox.setBounds (dn.getRight() - 58 - 156, dn.getY() + 6, 156, 20);
-
-    buildBackdrop();
-}
-
-//==============================================================================
-// Bakes the whole rusty backdrop (iron, rust, drips, riveted plates, stencils, badge) into one image.
-void TormentEditor::buildBackdrop()
-{
-    const float scale = 2.0f;
-    const int W = getWidth(), H = getHeight();
-    if (W <= 0 || H <= 0) return;
-    const int PW = (int) ((float) W * scale), PH = (int) ((float) H * scale);
-    juce::Image base (juce::Image::RGB, W, H, false);   // noise texture at 1x (it's grungy anyway)
-
-    std::vector<juce::Rectangle<float>> plates;
-    for (auto& s : sections) plates.push_back (s.bounds.toFloat());
-    const auto badge = badgeArea.toFloat();
-    const auto kb = keyboard.getBounds().toFloat().expanded (6.0f);
-
+    // meters
+    auto bar = [&g] (juce::Rectangle<float> b, float level, const char* name)
     {
-        juce::Image::BitmapData bd (base, juce::Image::BitmapData::writeOnly);
-        for (int py = 0; py < H; ++py)
-        {
-            const float y = (float) py;
-            for (int px = 0; px < W; ++px)
-            {
-                const float x = (float) px;
-                tex::RGB col;
-                int inside = -1; float edge = 1e9f; bool shadow = false;
-                for (int i = 0; i < (int) plates.size(); ++i)
-                {
-                    const auto& p = plates[(size_t) i];
-                    if (p.contains (x, y))
-                    {
-                        inside = i;
-                        edge = std::min ({ x - p.getX(), p.getRight() - x, y - p.getY(), p.getBottom() - y });
-                        break;
-                    }
-                    if (p.translated (3.0f, 4.0f).contains (x, y)) shadow = true;
-                }
-                const bool inBadge = badge.contains (x, y);
-                if (inBadge) edge = std::min ({ x - badge.getX(), badge.getRight() - x, y - badge.getY(), badge.getBottom() - y });
-
-                if (inside >= 0 || inBadge)
-                {
-                    // dark steel plate, rust creeping in from the edges
-                    const float d = tex::fbm (x / 30.0f, y / 30.0f, 211, 3);
-                    tex::RGB steel = tex::mix (tex::rgb (juce::Colour (0xff1e1a17)), tex::rgb (juce::Colour (0xff332c27)), d);
-                    const float edgeRust = (1.0f - juce::jlimit (0.0f, 1.0f, edge / 14.0f)) * tex::smoothstep (0.35f, 0.6f, tex::vnoise (x / 6.0f, y / 6.0f, 17));
-                    const float bloom = tex::smoothstep (0.6f, 0.75f, tex::fbm (x / 55.0f, y / 55.0f, 404, 3)) * 0.7f;
-                    col = tex::mix (steel, tex::rustAt (x, y, 0.15f, 1337), juce::jlimit (0.0f, 1.0f, edgeRust + bloom));
-                    col = tex::mul (col, 0.9f);
-                }
-                else
-                {
-                    col = tex::rustAt (x, y, 0.08f, 42);
-                    if (shadow) col = tex::mul (col, 0.45f);
-                    if (kb.contains (x, y)) col = tex::mul (col, 0.35f);
-                }
-
-                // grime drips running down
-                const float streak = tex::fbm (x / 9.0f, y / 240.0f, 909, 3);
-                const float drip = tex::smoothstep (0.58f, 0.78f, streak) * (0.25f + 0.5f * y / (float) H);
-                col = tex::mul (col, 1.0f - drip * 0.6f);
-                // rust run-off below rivet lines / plate bottoms
-                const float runoff = tex::smoothstep (0.66f, 0.82f, tex::fbm (x / 5.0f, y / 120.0f, 31337, 2));
-                col = tex::mix (col, tex::rgb (pal::rustDeep), runoff * 0.35f);
-                // pitting
-                if (tex::hash (px, py, 5) > 0.988f) col = tex::mul (col, 0.45f);
-                // overall grime + vignette
-                const float grime = 0.72f + 0.28f * tex::fbm (x / 260.0f, y / 260.0f, 77, 2);
-                const float dx = (x / (float) W - 0.5f) * 2.0f, dy = (y / (float) H - 0.5f) * 2.0f;
-                const float vig = 1.0f - 0.45f * std::min (1.0f, (dx * dx + dy * dy) * 0.6f);
-                col = tex::mul (col, grime * vig);
-                bd.setPixelColour (px, py, juce::Colour::fromFloatRGBA (juce::jlimit (0.0f, 1.0f, col.r), juce::jlimit (0.0f, 1.0f, col.g),
-                                                                        juce::jlimit (0.0f, 1.0f, col.b), 1.0f));
-            }
-        }
-    }
-
-    backdrop = juce::Image (juce::Image::RGB, PW, PH, false);
-    juce::Graphics g (backdrop);
-    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-    g.drawImage (base, 0, 0, PW, PH, 0, 0, W, H);
-    g.addTransform (juce::AffineTransform::scale (scale));
-    juce::Random rnd (1991);
-
-    auto rivet = [&] (float cx, float cy, float rad)
-    {
-        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillEllipse (cx - rad + 1, cy - rad + 1.5f, rad * 2, rad * 2);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff8a7a68), cx - rad * 0.4f, cy - rad * 0.5f, juce::Colour (0xff2a201a), cx + rad, cy + rad, true));
-        g.fillEllipse (cx - rad, cy - rad, rad * 2, rad * 2);
-        g.setColour (pal::rust.withAlpha (0.55f)); g.drawEllipse (cx - rad, cy - rad, rad * 2, rad * 2, 1.2f);
-        g.setColour (pal::rustDeep.withAlpha (0.35f)); g.fillRect (cx - 0.8f, cy + rad, 1.6f, 3.0f + rnd.nextFloat() * 9.0f); // rust tear
+        const auto lbl = b.removeFromBottom (13.0f);
+        g.setColour (pal::muted); g.setFont (fnt::ui (8.5f)); g.drawText (name, lbl, juce::Justification::centredBottom, false);
+        b = b.withSizeKeepingCentre (7.0f, b.getHeight());
+        g.setColour (pal::track.withAlpha (0.6f)); g.fillRoundedRectangle (b, 3.5f);
+        const float frac = juce::jlimit (0.0f, 1.0f, (juce::Decibels::gainToDecibels (level, -60.0f) + 48.0f) / 48.0f);
+        if (frac < 0.01f) return;
+        juce::ColourGradient m (juce::Colour (0xff2fd27a), 0, b.getBottom(), juce::Colour (0xffff3b4e), 0, b.getY(), false);
+        m.addColour (0.7, juce::Colour (0xff2fd27a)); m.addColour (0.86, juce::Colour (0xffe8d44d));
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (b.withTop (b.getBottom() - b.getHeight() * frac).getSmallestIntegerContainer());
+        g.setGradientFill (m); g.fillRoundedRectangle (b, 3.5f);
     };
-
-    auto plateFrame = [&] (juce::Rectangle<float> p, bool hot)
-    {
-        g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawLine (p.getX() + 2, p.getY() + 1, p.getRight() - 2, p.getY() + 1, 1.0f);
-        g.setColour (juce::Colours::black.withAlpha (0.55f)); g.drawRect (p, 1.0f);
-        if (hot) { g.setColour (pal::signal.withAlpha (0.5f)); g.drawRect (p.reduced (2.0f), 1.5f); }
-        rivet (p.getX() + 6, p.getY() + 6, 3.0f); rivet (p.getRight() - 6, p.getY() + 6, 3.0f);
-        rivet (p.getX() + 6, p.getBottom() - 6, 3.0f); rivet (p.getRight() - 6, p.getBottom() - 6, 3.0f);
-    };
-
-    // scratches over everything
-    for (int i = 0; i < 260; ++i)
-    {
-        const float x = rnd.nextFloat() * (float) W, y = rnd.nextFloat() * (float) H;
-        const float len = 6.0f + rnd.nextFloat() * 70.0f, ang = rnd.nextFloat() * juce::MathConstants<float>::pi;
-        g.setColour ((rnd.nextBool() ? juce::Colour (0xffd0c0a8) : juce::Colours::black).withAlpha (0.04f + rnd.nextFloat() * 0.1f));
-        g.drawLine (x, y, x + std::cos (ang) * len, y + std::sin (ang) * len, 0.5f + rnd.nextFloat() * 0.6f);
-    }
-
-    int seed = 10;
-    for (auto& s : sections)
-    {
-        const auto p = s.bounds.toFloat();
-        const bool hot = s.title == "MACROS";
-        plateFrame (p, hot);
-        auto title = tex::distressedText (s.title, s.bounds.getWidth() - 40, 18, tex::stencil (15.0f), hot ? pal::signalHot : pal::paint,
-                                          juce::Justification::centredLeft, scale, 0.2f, seed++, 0.1f);
-        g.drawImage (title, juce::Rectangle<float> (p.getX() + 14, p.getY() + 3, (float) s.bounds.getWidth() - 40, 18.0f));
-    }
-
-    // keyboard bay frame
-    g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRect (kb, 2.0f);
-    rivet (kb.getX() - 4, kb.getCentreY(), 3.5f); rivet (kb.getRight() + 4, kb.getCentreY(), 3.5f);
-
-    // riveted strip under the header (same family look as Dominatrix)
-    {
-        const auto st = stripeArea.toFloat();
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a2320), 0, st.getY(), juce::Colour (0xff0e0b09), 0, st.getBottom(), false));
-        g.fillRect (st);
-        g.setColour (juce::Colours::black.withAlpha (0.75f));
-        g.drawLine (0, st.getY(), (float) W, st.getY(), 1.5f); g.drawLine (0, st.getBottom(), (float) W, st.getBottom(), 1.5f);
-        for (float x = 14.0f; x < (float) W - 8.0f; x += 30.0f) rivet (x, st.getCentreY(), 3.0f);
-    }
-
-    // emblem: TORMENT's claw-marked medallion
-    drawDreadEmblem (g, emblemArea.toFloat());
-
-    // CASTLE DANGER MUSIC COMPANY plate with the castle crest (same as Cutthroat / Dominatrix)
-    plateFrame (badge, false);
-    g.setColour (pal::paint.withAlpha (0.22f)); g.drawRect (badge.reduced (5.0f), 1.0f);
-    drawCastleCrest (g, crestArea.toFloat());
-    {
-        const float tx = (float) crestArea.getRight() + 8.0f, tw = badge.getRight() - tx - 10.0f;
-        // the name always fits the plate: shrink the stencil if CASTLE DANGER would run past its edge
-        auto fitTo = [] (juce::Font f, float kern, const juce::String& t, float w)
-        {
-            juce::GlyphArrangement ga; ga.addLineOfText (f.withExtraKerningFactor (kern), t, 0, 0);
-            const float tw0 = ga.getBoundingBox (0, -1, true).getWidth();
-            return tw0 > w ? f.withHeight (f.getHeight() * w / tw0) : f;
-        };
-        auto l1 = tex::distressedText ("CASTLE DANGER", (int) tw, 28, fitTo (tex::stencil (25.0f), 0.08f, "CASTLE DANGER", tw - 4.0f), juce::Colour (0xffeadfc4), juce::Justification::centredLeft, scale, 0.24f, 4242, 0.08f);
-        auto l2 = tex::distressedText ("MUSIC COMPANY", (int) tw, 20, tex::stencil (17.0f), pal::rustLight, juce::Justification::centredLeft, scale, 0.24f, 4343, 0.2f);
-        auto l3 = tex::distressedText ("WE MAKE MUSIC", (int) tw, 14, tex::plainBold (9.0f), pal::paintDim, juce::Justification::centredLeft, scale, 0.15f, 4444, 0.3f);
-        g.setColour (juce::Colours::black);
-        g.setOpacity (0.7f); g.drawImage (l1, juce::Rectangle<float> (tx + 1.5f, badge.getY() + 13.0f, tw, 28.0f));
-        g.setOpacity (1.0f); g.drawImage (l1, juce::Rectangle<float> (tx, badge.getY() + 11.0f, tw, 28.0f));
-        g.setOpacity (0.7f); g.drawImage (l2, juce::Rectangle<float> (tx + 1.5f, badge.getY() + 40.0f, tw, 20.0f));
-        g.setOpacity (1.0f); g.drawImage (l2, juce::Rectangle<float> (tx, badge.getY() + 38.0f, tw, 20.0f));
-        g.drawImage (l3, juce::Rectangle<float> (tx + 1.0f, badge.getY() + 60.0f, tw, 14.0f));
-    }
-
-    // stamped subtitle under the title
-    auto sub = tex::distressedText ("HORROR TEXTURE DESIGNER  //  V" + juce::String (JucePlugin_VersionString),
-                                    330, 14, tex::plainBold (10.5f), pal::paintDim, juce::Justification::centredLeft, scale, 0.15f, 99, 0.14f);
-    g.drawImage (sub, juce::Rectangle<float> ((float) logoArea.getX() + 2, 80.0f, 330.0f, 14.0f));
-
-    // PRESET label above the menu
-    auto pl = tex::distressedText ("PRESET", 120, 16, tex::stencil (14.0f), pal::paint, juce::Justification::centredLeft, scale, 0.2f, 7, 0.15f);
-    g.drawImage (pl, juce::Rectangle<float> ((float) presetArea.getX() + 2, (float) presetArea.getY() + 2, 120.0f, 16.0f));
-
-    // title: big distressed TORMENT in blood red (drawn live so it can flicker)
-    {
-        const int lw = logoArea.getWidth(), lh = logoArea.getHeight();
-        logoImage = juce::Image (juce::Image::ARGB, (int) ((float) lw * scale), (int) ((float) lh * scale), true);
-        juce::Graphics lg (logoImage);
-        lg.addTransform (juce::AffineTransform::scale (scale));
-        auto f = tex::stencil (66.0f).withExtraKerningFactor (0.08f);
-        {
-            juce::GlyphArrangement all; all.addLineOfText (f, "TORMENT", 0, 0);
-            const float wAll = all.getBoundingBox (0, -1, true).getWidth();
-            if (wAll > (float) lw - 4.0f) f = f.withHeight (66.0f * ((float) lw - 4.0f) / wAll);
-        }
-        lg.setFont (f);
-        lg.setColour (pal::signal);
-        lg.drawText ("TORMENT", 0, 0, lw, lh, juce::Justification::centredLeft, false);
-        tex::distress (logoImage, scale, 0.3f, 666);
-    }
+    auto m = meterArea.toFloat();
+    bar (m.removeFromLeft (20.0f), meterL, "L"); bar (m, meterR, "R");
 }
 
-void TormentEditor::paint (juce::Graphics& g)
+void TormentPanel::paintOverChildren (juce::Graphics& g)
 {
-    if (backdrop.isValid()) g.drawImage (backdrop, getLocalBounds().toFloat());
-    else g.fillAll (pal::ironDark);
-
-    const float dreadAmt = proc.apvts.getRawParameterValue ("dread")->load();
-    const float alpha = juce::jlimit (0.3f, 1.0f, 1.0f - flicker * dreadAmt * 0.7f);
-    if (logoImage.isValid())
-    {
-        const auto la = logoArea.toFloat();
-        g.setColour (juce::Colours::black);
-        g.setOpacity (0.65f); g.drawImage (logoImage, la.translated (2.5f, 3.5f));
-        g.setOpacity (alpha); g.drawImage (logoImage, la);
-        g.setOpacity (1.0f);
-    }
-
-    // RAISE HELL: the character name burns across the badge, then fades back to the logo
-    if (hellFade > 0.0f && hellText.isNotEmpty())
-    {
-        const float a = std::min (1.0f, hellFade * 1.8f);
-        auto b = badgeArea.toFloat().reduced (6.0f, 6.0f);
-        g.setColour (juce::Colour (0xff120a07).withAlpha (0.92f * a)); g.fillRect (b);
-        g.setColour (pal::signal.withAlpha (0.6f * a)); g.drawRect (b, 1.0f);
-        g.setColour (pal::signalHot.withAlpha (a));
-        g.setFont (tex::stencil (19.0f).withExtraKerningFactor (0.06f));
-        g.drawFittedText (hellText, b.reduced (8.0f, 2.0f).toNearestInt(), juce::Justification::centred, 1, 0.6f);
-    }
+    // the jumpscare keys
+    if (! zoneButton.getToggleState() || dialog != nullptr) return;
+    const auto k = keyboard.getBounds().toFloat();
+    const auto z = k.withLeft (k.getX() + keyboard.getRectangleForKey (dread::Engine::kStingNote).getX());
+    if (! g.getClipBounds().toFloat().intersects (z)) return;
+    g.setColour (pal::blood.withAlpha (0.2f)); g.fillRect (z);
+    g.setColour (pal::blood); g.fillRect (z.withWidth (2.0f));
 }
 
-void TormentEditor::timerCallback()
+void TormentPanel::timerCallback()
 {
+    const float l = proc.outLevelL.exchange (0.0f), r = proc.outLevelR.exchange (0.0f), pl = meterL, pr = meterR;
+    meterL = std::max (l, meterL * 0.85f); meterR = std::max (r, meterR * 0.85f);
+    if (std::abs (pl - meterL) + std::abs (pr - meterR) > 1.0e-4f) repaint (meterArea.expanded (6, 2));
+    ring.setLevel (std::max (meterL, meterR));
+
     if (hellFade > 0.0f)
     {
-        hellFade = std::max (0.0f, hellFade - 0.012f);   // ~4 s at 20 Hz
-        repaint (badgeArea.expanded (4));
+        hellFade = hellFade > 0.004f ? hellFade - 1.0f / 135.0f : 0.0f;   // about 4.5 seconds
+        repaint (soundsArea.withHeight (40));
     }
-    const float d = proc.apvts.getRawParameterValue ("dread")->load();
-    auto& rnd = juce::Random::getSystemRandom();
-    const float before = flicker;
-    flicker = (rnd.nextFloat() < 0.05f + d * 0.25f) ? rnd.nextFloat() : flicker * 0.5f;
-    if (dialog == nullptr && ! presetBox.isPopupActive() && presetBox.getSelectedId() != proc.getCurrentProgram() + 1)
-    {
-        if (presetBox.indexOfItemId (proc.getCurrentProgram() + 1) < 0) rebuildPresetMenu();
-        lastPresetId = proc.getCurrentProgram() + 1;
-        presetBox.setSelectedId (lastPresetId, juce::dontSendNotification);
-        presetBox.setItemEnabled (kDeleteId, proc.isUserPreset (proc.getCurrentProgram()));
-    }
-    if (std::abs (flicker - before) > 0.01f) repaint (logoArea.expanded (6));
-    laneEditor.update (proc.getCurrentStep(), (int) proc.apvts.getRawParameterValue ("seqSteps")->load(), seqOnButton.getToggleState());
+    const int current = proc.getCurrentProgram() + 1;
+    if (dialog == nullptr && ! presetBox.isPopupActive() && (presetBox.getSelectedId() != current || presetBox.getText() != proc.getProgramName (current - 1)))
+        rebuildPresetMenu();
+    laneEditor.update (proc.getCurrentStep(), (int) proc.apvts.getRawParameterValue ("seqSteps")->load(), seqButton.getToggleState());
+    if (zoneButton.getToggleState() != zoneShown) { zoneShown = ! zoneShown; repaint (keyboard.getBounds()); }
 }
 
 //==============================================================================
-// STEP SEQUENCER lane editor
-namespace
+// Preset menu ids are program numbers + 1: factory presets first, then your own
+void TormentPanel::rebuildPresetMenu()
 {
-const char* const kLaneNames[StepLaneEditor::NumLanes] = { "GATE", "PAN", "FILTER", "PITCH", "DRONE", "CHANCE", "RATCHET", "REVERSE" };
-const char* const kLaneTips[StepLaneEditor::NumLanes] = {
-    "GATE: lit steps play, dark steps drop the volume by DEPTH (the original Torment gate)",
-    "PAN: drag up for the right speaker, down for the left. Bounce the drone from side to side",
-    "FILTER: a resonant low-pass per step. Drag down to close it for a talking, wah-like sweep; top = open",
-    "PITCH: re-pitch the drone, sub and metal up to 12 semitones up or down on each step, for a melody out of one note",
-    "DRONE: hand a step to another drone type. Empty steps play the drone type set on the DRONE plate",
-    "CHANCE: how likely each step is to fire. A step that doesn't fire plays as an empty step in every lane",
-    "RATCHET: retrigger the step 2, 3 or 4 times (s-s-s-stutter)",
-    "REVERSE: lit steps play the moment just before them backwards" };
-const char* const kLaneHints[StepLaneEditor::NumLanes] = {
-    "LIT STEPS PLAY  //  DARK STEPS DROP BY DEPTH", "UP = RIGHT  //  DOWN = LEFT", "DRAG DOWN TO CLOSE THE FILTER", "DRAG UP OR DOWN, +/-12 SEMITONES",
-    "CLICK A STEP TO PICK ITS DRONE  //  DRAG TO COPY IT", "HOW OFTEN EACH STEP FIRES", "DRAG UP FOR MORE REPEATS", "LIT STEPS PLAY BACKWARDS" };
-const char* const kLaneIdPrefix[StepLaneEditor::NumLanes] = { "gate", "seqPan", "seqCut", "seqPitch", "seqDrone", "seqChance", "seqRatchet", "seqRev" };
-// short stencil tags for the DRONE lane's pads (index = drone type)
-const char* const kDroneTags[dread::kNumDroneTypes] = { "SAWS", "GRAVE", "PULSE", "HULL", "RUST", "MACHINE", "RITUAL", "CHOIR", "THROAT",
-                                                         "WRAITH", "VOID", "FLUTE", "ABYSS", "DESCENT", "GLASS", "SWARM", "RADIO" };
-const juce::Colour kPlayhead { 0xffe8b84a };
+    presetBox.clear (juce::dontSendNotification);
+    const int f = proc.getNumFactoryPresets(), n = proc.getNumPrograms();
+    presetBox.addSectionHeading ("Factory presets");
+    for (int i = 0; i < f; ++i)
+    {
+        const auto name = proc.getProgramName (i);
+        if (name == "Grave Pressure")   { presetBox.addSeparator(); presetBox.addSectionHeading ("Drone types"); }
+        if (name == "Shifting Spirits") { presetBox.addSeparator(); presetBox.addSectionHeading ("Step sequencer"); }
+        presetBox.addItem (name, i + 1);
+    }
+    presetBox.addSeparator();
+    presetBox.addSectionHeading ("User presets");
+    if (n == f) { presetBox.addItem ("(none saved yet)", 8999); presetBox.setItemEnabled (8999, false); }
+    for (int i = f; i < n; ++i) presetBox.addItem (proc.getProgramName (i), i + 1);
+    presetBox.setSelectedId (proc.getCurrentProgram() + 1, juce::dontSendNotification);
+    deleteButton.setEnabled (proc.isUserPreset (proc.getCurrentProgram()));
 }
 
+void TormentPanel::loadPreset (int program)
+{
+    if (! juce::isPositiveAndBelow (program, proc.getNumPrograms())) return;
+    proc.loadProgram (program);
+    if (proc.getCurrentProgram() != program) { showMessage ("Couldn't load preset", "That preset file is missing or damaged."); return; }
+    deleteButton.setEnabled (proc.isUserPreset (program));
+    selectLoudest();
+}
+
+void TormentPanel::stepPreset (int delta)
+{
+    const int n = proc.getNumPrograms();
+    presetBox.setSelectedId ((proc.getCurrentProgram() + delta + n) % n + 1, juce::sendNotificationSync);
+}
+
+void TormentPanel::openPresetFolder()
+{
+    auto folder = TormentProcessor::getUserPresetFolder();
+    if (! folder.createDirectory() || ! folder.startAsProcess()) // opens the folder itself in Finder / Explorer
+        showMessage ("Couldn't open the presets folder", "Your user presets live in:\n" + folder.getFullPathName());
+}
+
+void PresetMenu::showPopup()
+{
+    if (onOpen) onOpen();
+    // same as ComboBox::showPopup, except the result is always reported, even when it's the item already selected
+    auto* root = getRootMenu();
+    if (root == nullptr || root->getNumItems() == 0) { juce::ComboBox::showPopup(); return; }
+    juce::PopupMenu menu (*root);
+    const int selected = getSelectedId();
+    for (juce::PopupMenu::MenuItemIterator it (menu, true); it.next();)
+        if (auto& item = it.getItem(); item.itemID != 0) item.isTicked = item.itemID == selected;
+    menu.setLookAndFeel (&getLookAndFeel());
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                            .withItemThatMustBeVisible (selected).withInitiallySelectedItem (selected)
+                            .withMinimumWidth (getWidth()).withMaximumNumColumns (1).withStandardItemHeight (getHeight()),
+                        [safe = juce::Component::SafePointer<PresetMenu> (this)] (int result)
+                        {
+                            if (safe == nullptr || result == 0) return;
+                            if (result == safe->getSelectedId()) { if (safe->onPick) safe->onPick (result); }
+                            else safe->setSelectedId (result, juce::sendNotificationSync);
+                        });
+}
+
+void TormentPanel::showDialog (const juce::String& title, const juce::String& message, bool withTextField, const juce::String& initialText,
+                                  juce::StringArray buttons, std::function<void (int, const juce::String&)> onResult)
+{
+    juce::Component::SafePointer<TormentPanel> safe (this);
+    dialog = std::make_unique<PresetDialog> (title, message, withTextField, initialText, buttons,
+        [safe, onResult] (int index, const juce::String& text)
+        {
+            // close first, then act (the result may open another dialog)
+            juce::MessageManager::callAsync ([safe, onResult, index, text]
+            {
+                if (safe == nullptr) return;
+                safe->dialog.reset();
+                if (onResult) onResult (index, text);
+            });
+        });
+    addAndMakeVisible (*dialog);
+    dialog->setBounds (getLocalBounds());
+}
+
+void TormentPanel::showMessage (const juce::String& title, const juce::String& text)
+{
+    showDialog (title, text, false, {}, { "OK" }, {});
+}
+
+void TormentPanel::promptSave()
+{
+    const int cur = proc.getCurrentProgram();
+    juce::Component::SafePointer<TormentPanel> safe (this);
+    auto doSave = [safe] (const juce::String& name)
+    {
+        if (safe == nullptr) return;
+        if (! safe->proc.saveUserPreset (name))
+            safe->showMessage ("Couldn't save preset", "Torment couldn't write the preset file to:\n" + TormentProcessor::getUserPresetFolder().getFullPathName());
+        else safe->rebuildPresetMenu();
+    };
+    showDialog ("Save preset", "Name your preset:", true, proc.isUserPreset (cur) ? proc.getProgramName (cur) : juce::String(), { "Save", "Cancel" },
+        [safe, doSave] (int button, const juce::String& text)
+        {
+            if (button != 0 || safe == nullptr) return;
+            const auto name = text.trim();
+            if (name.isEmpty()) { safe->showMessage ("Save preset", "Please enter a name for the preset."); return; }
+            if (safe->proc.userPresetExists (name))
+                safe->showDialog ("Replace preset?", "A preset named \"" + name + "\" already exists. Replace it with the current settings?",
+                                  false, {}, { "Replace", "Cancel" }, [doSave, name] (int b, const juce::String&) { if (b == 0) doSave (name); });
+            else doSave (name);
+        });
+}
+
+void TormentPanel::confirmDelete()
+{
+    const int prog = proc.getCurrentProgram();
+    if (! proc.isUserPreset (prog)) return;
+    const auto name = proc.getProgramName (prog);
+    juce::Component::SafePointer<TormentPanel> safe (this);
+    showDialog ("Delete preset?", "Delete \"" + name + "\"? This can't be undone.", false, {}, { "Delete", "Cancel" },
+                [safe, prog, name] (int b, const juce::String&)
+                {
+                    if (b != 0 || safe == nullptr || safe->proc.getProgramName (prog) != name) return;
+                    safe->proc.deleteUserPreset (prog);
+                    safe->rebuildPresetMenu();
+                });
+}
+
+//==============================================================================
+PresetDialog::PresetDialog (const juce::String& t, const juce::String& m, bool withTextField, const juce::String& initialText,
+                            juce::StringArray names, std::function<void (int, const juce::String&)> cb)
+    : title (t), message (m), hasField (withTextField), onClose (std::move (cb))
+{
+    setWantsKeyboardFocus (true);
+    if (hasField)
+    {
+        field.setText (initialText, false);
+        field.setInputRestrictions (60);
+        field.setSelectAllWhenFocused (true);
+        field.setFont (fnt::ui (14.0f));
+        field.setIndents (10, 8);
+        field.onReturnKey = [this] { finish (0); };
+        field.onEscapeKey = [this] { finish ((int) buttons.size() - 1); };
+        addAndMakeVisible (field);
+    }
+    for (int i = 0; i < names.size(); ++i)
+    {
+        auto* b = buttons.add (new juce::TextButton (names[i].toUpperCase()));
+        b->getProperties().set ("solid", true);
+        b->onClick = [this, i] { finish (i); };
+        addAndMakeVisible (b);
+    }
+}
+
+void PresetDialog::parentHierarchyChanged()
+{
+    if (isShowing())
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<PresetDialog> (this)]
+        {
+            if (sp == nullptr) return;
+            if (sp->hasField) sp->field.grabKeyboardFocus(); else sp->grabKeyboardFocus();
+        });
+}
+
+void PresetDialog::finish (int index)
+{
+    if (onClose == nullptr) return;
+    auto cb = std::move (onClose);
+    onClose = nullptr;
+    cb (index, field.getText());
+}
+
+bool PresetDialog::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::returnKey) { finish (0); return true; }
+    if (k == juce::KeyPress::escapeKey) { finish ((int) buttons.size() - 1); return true; }
+    return true; // keep keys from leaking to the host while the dialog is open
+}
+
+void PresetDialog::resized()
+{
+    panel = getLocalBounds().withSizeKeepingCentre (420, hasField ? 200 : 170);
+    auto r = panel.reduced (24, 20);
+    r.removeFromTop (32); // title
+    r.removeFromTop (hasField ? 24 : 52); // message
+    if (hasField) r.removeFromTop (4);
+    if (hasField) field.setBounds (r.removeFromTop (34));
+    auto row = r.removeFromBottom (32);
+    for (int i = (int) buttons.size() - 1; i >= 0; --i) { buttons[i]->setBounds (row.removeFromRight (100)); row.removeFromRight (8); }
+}
+
+void PresetDialog::paint (juce::Graphics& g)
+{
+    g.fillAll (pal::bgDeep.withAlpha (0.78f));
+    drawPanel (g, panel);
+    g.setColour (pal::blood.withAlpha (0.6f)); g.drawRoundedRectangle (panel.toFloat().reduced (0.5f), 16.0f, 1.0f);
+    auto r = panel.reduced (24, 20);
+    g.setColour (pal::silver); g.setFont (fnt::title (18.0f, 0.04f));
+    g.drawText (title, r.removeFromTop (32), juce::Justification::centredLeft);
+    g.setColour (pal::text); g.setFont (fnt::ui (13.0f));
+    g.drawFittedText (message, r.removeFromTop (hasField ? 24 : 52), juce::Justification::topLeft, 3);
+}
+
+//==============================================================================
 StepLaneEditor::StepLaneEditor (juce::AudioProcessorValueTreeState& s) : state (s)
 {
     for (int l = 0; l < NumLanes; ++l)
@@ -1076,26 +1131,29 @@ bool StepLaneEditor::laneUsed (int ln) const
 void StepLaneEditor::resized()
 {
     auto r = getLocalBounds();
-    tabArea = r.removeFromTop (22);
-    r.removeFromTop (5);
-    footer = r.removeFromBottom (14);
-    r.removeFromBottom (3);
-    labelCol = r.removeFromLeft (70);
-    grid = r;
-    auto t = tabArea;
-    clearArea = t.removeFromRight (56);
-    t.removeFromRight (6);
-    const int tw = t.getWidth() / NumLanes;
+    auto t = r.removeFromTop (26);
     for (int l = 0; l < NumLanes; ++l)
-        tabs[(size_t) l] = t.removeFromLeft (l == NumLanes - 1 ? t.getWidth() : tw).reduced (1, 0);
+    {
+        tabs[(size_t) l] = t.removeFromLeft ((int) fnt::width (fnt::bold (10.0f, 0.08f), kLaneNames[l]) + 22);
+        t.removeFromLeft (4);
+    }
+    clearArea = t.removeFromRight (52);
+    t.removeFromRight (4);
+    readout = t;
+    r.removeFromTop (8);
+    labelCol = r.removeFromLeft (64);
+    numbers = r.removeFromBottom (13);
+    r.removeFromBottom (2);
+    labelCol = labelCol.withBottom (r.getBottom());
+    grid = r;
 }
 
 juce::Rectangle<float> StepLaneEditor::cellBounds (int step) const
 {
-    // 16 cells in four groups of four, with a wider gap between groups
-    const float groupGap = 6.0f, gw = ((float) grid.getWidth() - 3.0f * groupGap) / 16.0f;
+    // 16 cells in four groups of four, with a slightly wider gap between groups
+    const float groupGap = 4.0f, gw = ((float) grid.getWidth() - 3.0f * groupGap) / 16.0f;
     const float x = (float) grid.getX() + (float) step * gw + (float) (step / 4) * groupGap;
-    return { x + 1.0f, (float) grid.getY(), gw - 2.0f, (float) grid.getHeight() };
+    return { x + 1.5f, (float) grid.getY(), gw - 3.0f, (float) grid.getHeight() };
 }
 
 int StepLaneEditor::stepAtX (float x) const
@@ -1121,19 +1179,15 @@ juce::String StepLaneEditor::valueText (int ln, int step) const
     switch (ln)
     {
         case Gate:    return v > 0.5f ? "PLAYS" : "DROPS";
-        case Reverse: return v > 0.5f ? "BACKWARDS" : "FORWARDS";
+        case Reverse: return v > 0.5f ? "BACK" : "NORMAL";
         case Drone:
         {
             const int d = juce::roundToInt (v);
-            if (d == 0)
-            {
-                const int asSet = juce::roundToInt (state.getRawParameterValue ("droneType")->load());
-                return "AS SET (" + juce::String (dread::droneTypeName (asSet)).toUpperCase() + ")";
-            }
-            return juce::String (dread::droneTypeName (d - 1)).toUpperCase();
+            if (d == 0) return "As set (" + juce::String (dread::droneTypeName (juce::roundToInt (state.getRawParameterValue ("droneType")->load()))) + ")";
+            return juce::String (dread::droneTypeName (d - 1));
         }
-        case Ratchet: return juce::String (juce::roundToInt (v)) + "X";
-        default:      if (auto* p = param (ln, step)) return p->getText (p->getValue(), 16).toUpperCase(); return {};
+        case Ratchet: return juce::String (juce::roundToInt (v)) + "x";
+        default:      if (auto* p = param (ln, step)) return p->getText (p->getValue(), 16); return {};
     }
 }
 
@@ -1146,13 +1200,11 @@ void StepLaneEditor::resetStep (int step)
 void StepLaneEditor::showDroneMenu (int step)
 {
     juce::PopupMenu m;
+    m.setLookAndFeel (&getLookAndFeel());
     const int current = juce::roundToInt (plain (Drone, step));
-    m.addSectionHeader ("STEP " + juce::String (step + 1) + " DRONE");
-    m.addItem (1, "As set (the DRONE plate's type)", true, current == 0);
-    struct G { const char* heading; int first, last; };
-    static constexpr G groups[] = { { "THE ORIGINAL", 0, 0 }, { "DEEP & HEAVY", 1, 3 }, { "METAL & MACHINE", 4, 6 },
-                                    { "VOICES & SPIRITS", 7, 11 }, { "DISSONANCE", 12, 14 }, { "SWARMS & STATIC", 15, 16 } };
-    for (const auto& gr : groups)
+    m.addSectionHeader ("Step " + juce::String (step + 1) + " drone");
+    m.addItem (1, "As set (the Drone source's type)", true, current == 0);
+    for (const auto& gr : kDroneGroups)
     {
         m.addSectionHeader (gr.heading);
         for (int t = gr.first; t <= gr.last; ++t) m.addItem (t + 2, dread::droneTypeName (t), true, current == t + 1);
@@ -1232,10 +1284,10 @@ void StepLaneEditor::mouseMove (const juce::MouseEvent& e)
 {
     lastMouse = e.position;
     const int h = grid.toFloat().expanded (4.0f, 0).contains (e.position) ? stepAtX (e.position.x) : -1;
-    if (h != hover) { hover = h; repaint (footer); }
+    if (h != hover) { hover = h; repaint (readout); }
 }
 
-void StepLaneEditor::mouseExit (const juce::MouseEvent&) { if (hover != -1) { hover = -1; repaint (footer); } }
+void StepLaneEditor::mouseExit (const juce::MouseEvent&) { if (hover != -1) { hover = -1; repaint (readout); } }
 
 juce::String StepLaneEditor::getTooltip()
 {
@@ -1261,130 +1313,106 @@ void StepLaneEditor::update (int currentStep, int numSteps, bool isRunning)
 
 void StepLaneEditor::paint (juce::Graphics& g)
 {
-    // ---- lane tabs: stamped tags; a lane that's been programmed shows a lit rivet
+    // ---- lane tabs; a lane that's been programmed shows a dot
     for (int l = 0; l < NumLanes; ++l)
     {
-        const auto r = tabs[(size_t) l].toFloat();
-        const bool sel = l == lane;
-        g.setGradientFill (juce::ColourGradient (sel ? juce::Colour (0xff5a2010) : juce::Colour (0xff2a221d), 0, r.getY(),
-                                                 sel ? juce::Colour (0xff2a0c06) : juce::Colour (0xff120d0b), 0, r.getBottom(), false));
-        g.fillRoundedRectangle (r, 3.0f);
-        g.setColour (sel ? pal::signalHot : juce::Colour (0xff5a3420)); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, sel ? 1.4f : 1.0f);
-        if (laneUsed (l))
-        {
-            const auto led = juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ r.getRight() - 6.0f, r.getY() + 6.0f });
-            g.setColour (pal::signalHot.withAlpha (0.35f)); g.fillEllipse (led.expanded (2.0f));
-            g.setColour (pal::signalHot); g.fillEllipse (led);
-        }
-        g.setColour (sel ? pal::paint : pal::paintDim);
-        g.setFont (tex::stencil (13.0f).withExtraKerningFactor (0.06f));
-        g.drawFittedText (kLaneNames[l], r.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.7f);
+        const auto r = tabs[(size_t) l].toFloat().reduced (0.5f);
+        const bool sel = l == lane; const auto c = kLaneColours[l];
+        g.setColour (sel ? c : pal::pill); g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        if (! sel) { g.setColour (c.withAlpha (0.35f)); g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f); }
+        g.setColour (sel ? pal::ink : c); g.setFont (fnt::bold (10.0f, 0.08f));
+        g.drawText (kLaneNames[l], r, juce::Justification::centred, false);
+        if (laneUsed (l)) g.fillEllipse (juce::Rectangle<float> (4.0f, 4.0f).withCentre ({ r.getRight() - 6.5f, r.getY() + 6.5f }));
     }
+    g.setColour (pal::muted); g.setFont (fnt::ui (10.0f, 0.1f));
+    g.drawText ("CLEAR", clearArea, juce::Justification::centred, false);
+    g.setColour (pal::lineHot.withMultipliedAlpha (0.6f)); g.drawRoundedRectangle (clearArea.toFloat().reduced (0.5f), 13.0f, 1.0f);
+    if (hover < 0)
     {
-        const auto r = clearArea.toFloat();
-        g.setColour (juce::Colour (0xff1a1310)); g.fillRoundedRectangle (r, 3.0f);
-        g.setColour (juce::Colour (0xff5a3420)); g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-        g.setColour (pal::paintDim); g.setFont (tex::stencil (12.5f).withExtraKerningFactor (0.08f));
-        g.drawText ("CLEAR", r, juce::Justification::centred);
+        g.setColour (pal::dim); g.setFont (fnt::ui (10.5f));
+        g.drawFittedText (kLaneHints[lane], readout.withTrimmedRight (8), juce::Justification::centredRight, 1, 0.7f);
+    }
+    else
+    {
+        g.setColour (pal::text); g.setFont (fnt::mono (10.5f));
+        g.drawFittedText (juce::String (hover + 1) + ": " + valueText (lane, hover), readout.withTrimmedRight (8), juce::Justification::centredRight, 1, 0.7f);
     }
 
-    // ---- the recessed grid
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
-    g.fillRoundedRectangle (grid.toFloat().expanded (3.0f).withLeft ((float) labelCol.getX()), 4.0f);
-
-    // axis labels down the left
-    g.setFont (tex::stencil (12.0f).withExtraKerningFactor (0.08f));
+    // ---- scale down the left
+    g.setFont (fnt::ui (9.5f, 0.04f)); g.setColour (pal::dim);
+    const auto lc = labelCol.toFloat().withTrimmedRight (6.0f);
     auto label3 = [&] (const char* top, const char* mid, const char* bot)
     {
-        const auto c = labelCol.toFloat().reduced (6.0f, 0);
-        g.setColour (pal::paintDim);
-        if (top != nullptr) g.drawText (top, c.withHeight (14.0f), juce::Justification::centredLeft);
-        if (mid != nullptr) g.drawText (mid, c.withSizeKeepingCentre (c.getWidth(), 14.0f), juce::Justification::centredLeft);
-        if (bot != nullptr) g.drawText (bot, c.withTrimmedTop (c.getHeight() - 14.0f), juce::Justification::centredLeft);
+        g.drawText (top, lc.withHeight (12.0f), juce::Justification::centredLeft, false);
+        g.drawText (mid, lc.withSizeKeepingCentre (lc.getWidth(), 12.0f), juce::Justification::centredLeft, false);
+        g.drawText (bot, lc.withTrimmedTop (lc.getHeight() - 12.0f), juce::Justification::centredLeft, false);
     };
+    const int asSet = juce::roundToInt (state.getRawParameterValue ("droneType")->load());
     switch (lane)
     {
+        case Gate:    label3 ("", "PLAYS", ""); break;
+        case Reverse: label3 ("", "BACK", ""); break;
         case Pan:     label3 ("RIGHT", "CENTRE", "LEFT"); break;
-        case Filter:  label3 ("OPEN", nullptr, "DARK"); break;
-        case Pitch:   label3 ("+12 ST", "0", "-12 ST"); break;
+        case Filter:  label3 ("OPEN", "", "DARK"); break;
+        case Pitch:   label3 ("+12 st", "0", "-12 st"); break;
         case Chance:  label3 ("ALWAYS", "50%", "NEVER"); break;
         case Ratchet:
             for (int k = 0; k < 4; ++k)
-            {
-                g.setColour (pal::paintDim);
-                g.drawText (juce::String (4 - k) + "X", labelCol.toFloat().reduced (6.0f, 0).withY ((float) grid.getY() + (float) k * (float) grid.getHeight() / 4.0f)
-                                                         .withHeight ((float) grid.getHeight() / 4.0f), juce::Justification::centredLeft);
-            }
+                g.drawText (juce::String (4 - k) + "x", lc.withY ((float) grid.getY() + (float) k * (float) grid.getHeight() / 4.0f).withHeight ((float) grid.getHeight() / 4.0f), juce::Justification::centredLeft, false);
             break;
-        case Drone:   label3 (nullptr, "TYPE", nullptr); break;
-        case Gate:    label3 (nullptr, "PLAYS", nullptr); break;
-        case Reverse: label3 (nullptr, "BACK", nullptr); break;
+        case Drone:   label3 ("", "TYPE", ""); break;
         default: break;
     }
 
-    const auto hot = juce::Colour (0xffb2361a), hotDeep = juce::Colour (0xff4a0e06);
-    const int asSet = juce::roundToInt (state.getRawParameterValue ("droneType")->load());
+    const auto col = kLaneColours[lane];
     for (int i = 0; i < 16; ++i)
     {
-        auto c = cellBounds (i);
-        const bool inRange = i < len;
-        const float alpha = inRange ? 1.0f : 0.3f;
-        const float v = plain (lane, i);
-        // the empty pad
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff302520).withAlpha (alpha), c.getCentreX(), c.getY(),
-                                                 juce::Colour (0xff120d0b).withAlpha (alpha), c.getCentreX(), c.getBottom(), false));
-        g.fillRoundedRectangle (c, 2.5f);
-        g.setColour (juce::Colour (0xff5a3420).withAlpha (alpha)); g.drawRoundedRectangle (c, 2.5f, 1.0f);
+        const auto c = cellBounds (i);
+        const float alpha = (i < len ? 1.0f : 0.3f) * (running ? 1.0f : 0.6f), v = plain (lane, i);
+        g.setColour (pal::well); g.fillRoundedRectangle (c, 5.0f);
+        g.setColour (pal::lineSoft); g.drawRoundedRectangle (c.reduced (0.5f), 5.0f, 1.0f);
 
-        auto lit = [&] (juce::Rectangle<float> r, float a = 1.0f)
+        auto lit = [&] (juce::Rectangle<float> r, juce::Colour k)
         {
             if (r.getHeight() < 0.5f) return;
-            g.setGradientFill (juce::ColourGradient (hot.withAlpha (alpha * a), c.getCentreX(), r.getY(), hotDeep.withAlpha (alpha * a), c.getCentreX(), r.getBottom() + 4.0f, false));
-            g.fillRoundedRectangle (r, 2.0f);
-            g.setColour (pal::signalHot.withAlpha (alpha * a)); g.drawRoundedRectangle (r, 2.0f, 1.2f);
+            g.setGradientFill (juce::ColourGradient (k.withAlpha (alpha), 0, r.getY(), k.withAlpha (alpha * 0.4f), 0, std::max (r.getBottom(), r.getY() + 30.0f), false));
+            g.fillRoundedRectangle (r, 3.5f);
         };
-        auto idle = [&] (juce::Rectangle<float> r) // a lane value left at its neutral setting
+        auto idle = [&] (juce::Rectangle<float> r) { g.setColour (col.withAlpha (0.13f * alpha)); g.fillRoundedRectangle (r, 3.5f); }; // left at its neutral setting
+        auto tag = [&] (const juce::String& txt, float y)
         {
-            g.setColour (pal::rust.withAlpha (0.28f * alpha)); g.fillRoundedRectangle (r, 2.0f);
+            g.setColour (pal::text.withAlpha (alpha)); g.setFont (fnt::mono (10.0f));
+            g.drawText (txt, c.withY (y).withHeight (13.0f), juce::Justification::centred, false);
         };
-        auto tag = [&] (const juce::String& txt, float y, juce::Colour col = pal::paint)
-        {
-            g.setColour (col.withAlpha (alpha));
-            g.setFont (tex::stencil (11.0f));
-            g.drawFittedText (txt, c.toNearestInt().reduced (2, 0).withY ((int) y).withHeight (14), juce::Justification::centred, 1, 0.55f);
-        };
-        const auto in = c.reduced (2.0f);
+        const auto in = c.reduced (1.5f);
         const float midY = in.getCentreY();
         switch (lane)
         {
-            case Gate: if (v > 0.5f) lit (in); break;
+            case Gate: if (v > 0.5f) lit (in, col); break;
             case Reverse:
                 if (v > 0.5f)
                 {
-                    lit (in);
-                    juce::Path tri; const float s = std::min (in.getWidth() * 0.32f, 9.0f);
-                    tri.addTriangle (in.getCentreX() - s, midY, in.getCentreX() + s * 0.7f, midY - s, in.getCentreX() + s * 0.7f, midY + s);
-                    g.setColour (pal::paint.withAlpha (alpha)); g.fillPath (tri);
+                    lit (in, col);
+                    juce::Path tri; tri.addTriangle (in.getCentreX() - 8, midY, in.getCentreX() + 6, midY - 8, in.getCentreX() + 6, midY + 8);
+                    g.setColour (pal::ink.withAlpha (alpha)); g.fillPath (tri);
                 }
                 break;
             case Pan: case Pitch:
             {
                 const float n = lane == Pan ? v : v / 12.0f;
-                g.setColour (juce::Colour (0xff5a3420).withAlpha (alpha)); g.drawLine (in.getX(), midY, in.getRight(), midY, 1.0f);
+                g.setColour (pal::lineHot.withMultipliedAlpha (0.6f)); g.fillRect (in.getX() + 2, midY - 0.5f, in.getWidth() - 4, 1.0f);
                 if (std::abs (n) > 1e-3f)
                 {
                     const float h = std::abs (n) * in.getHeight() * 0.5f;
-                    lit (n > 0 ? juce::Rectangle<float> (in.getX(), midY - h, in.getWidth(), h) : juce::Rectangle<float> (in.getX(), midY, in.getWidth(), h));
-                    if (lane == Pitch) tag ((v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)), n > 0 ? midY + 2.0f : midY - 15.0f);
-                    else tag (v > 0 ? "R" : "L", n > 0 ? midY + 2.0f : midY - 15.0f);
+                    lit (n > 0 ? in.withTop (midY - h).withBottom (midY) : in.withTop (midY).withBottom (midY + h), col);
+                    tag (lane == Pitch ? (v > 0 ? "+" : "") + juce::String (juce::roundToInt (v)) : juce::String (v > 0 ? "R" : "L"), n > 0 ? midY + 2.0f : midY - 15.0f);
                 }
                 break;
             }
             case Filter: case Chance:
             {
-                const float h = juce::jlimit (0.0f, 1.0f, v) * in.getHeight();
-                const auto bar = in.withTop (in.getBottom() - h);
-                if (v > 0.995f) idle (bar); else lit (bar);
+                const auto b = in.withTop (in.getBottom() - juce::jlimit (0.0f, 1.0f, v) * in.getHeight());
+                if (v > 0.995f) idle (b); else lit (b, col);
                 if (lane == Chance && v < 0.995f) tag (juce::String (juce::roundToInt (v * 100.0f)), in.getY() + 1.0f);
                 break;
             }
@@ -1395,39 +1423,52 @@ void StepLaneEditor::paint (juce::Graphics& g)
                 for (int k = 0; k < n; ++k)
                 {
                     const auto block = juce::Rectangle<float> (in.getX(), in.getBottom() - (float) (k + 1) * ch + 1.0f, in.getWidth(), ch - 2.0f);
-                    if (n > 1) lit (block); else idle (block);
+                    if (n > 1) lit (block, col); else idle (block);
                 }
                 break;
             }
             case Drone:
             {
                 const int d = juce::roundToInt (v);
-                if (d > 0)
-                {
-                    lit (in);
-                    tag (kDroneTags[juce::jlimit (0, dread::kNumDroneTypes - 1, d - 1)], midY - 7.0f);
-                }
-                else tag (kDroneTags[juce::jlimit (0, dread::kNumDroneTypes - 1, asSet)], midY - 7.0f, pal::paintDim.withAlpha (0.45f));
+                if (d > 0) lit (in, col);
+                g.setColour (d > 0 ? pal::text.withAlpha (alpha) : pal::dim.withMultipliedAlpha (alpha * 0.8f)); g.setFont (fnt::bold (8.5f));
+                g.drawFittedText (kDroneTags[juce::jlimit (0, dread::kNumDroneTypes - 1, d > 0 ? d - 1 : asSet)], c.toNearestInt().reduced (2, 0), juce::Justification::centred, 1, 0.6f);
                 break;
             }
             default: break;
         }
-        // the playhead
-        if (running && i == cur)
-        {
-            for (int k = 1; k <= 3; ++k)   // glow around the pad, not over it, so the step's value stays readable
-            { g.setColour (kPlayhead.withAlpha (0.22f / (float) k)); g.drawRoundedRectangle (c.expanded ((float) k * 1.2f), 3.0f, 1.2f); }
-            g.setColour (kPlayhead); g.drawRoundedRectangle (c.reduced (0.5f), 2.5f, 2.0f);
-        }
+        const bool head = running && i == cur;
+        if (head) { g.setColour (pal::text); g.drawRoundedRectangle (c.reduced (0.5f), 5.0f, 1.6f); }
+        g.setColour (head ? pal::text : pal::dim.withMultipliedAlpha (i < len ? 1.0f : 0.4f)); g.setFont (fnt::mono (9.5f));
+        g.drawText (juce::String (i + 1), c.withY ((float) numbers.getY()).withHeight ((float) numbers.getHeight()), juce::Justification::centred, false);
     }
+}
 
-    // footer: how to use this lane, and the value under the mouse
-    g.setFont (tex::plainBold (10.0f).withExtraKerningFactor (0.1f));
-    g.setColour (pal::paintDim);
-    g.drawText (kLaneHints[lane], footer.toFloat().withTrimmedLeft ((float) labelCol.getWidth()), juce::Justification::centredLeft);
-    if (hover >= 0)
+//==============================================================================
+// The window: resizable from 60% to 150% (drag the corner), opening at a size that fits the screen
+TormentEditor::TormentEditor (TormentProcessor& p) : AudioProcessorEditor (&p), panel (p), proc (p)
+{
+    constexpr int W = TormentPanel::kW, H = TormentPanel::kH;
+    addAndMakeVisible (panel);
+    setResizable (true, true);
+    getConstrainer()->setFixedAspectRatio ((double) W / (double) H);
+    setResizeLimits (W * 6 / 10, H * 6 / 10, W * 3 / 2, H * 3 / 2);
+    int w = proc.editorWidth.load();
+    if (w <= 0)
     {
-        g.setColour (pal::paint);
-        g.drawText ("STEP " + juce::String (hover + 1) + "  //  " + valueText (lane, hover), footer.toFloat(), juce::Justification::centredRight);
+        w = W;
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) // leave room for the DAW's own title bar
+            w = juce::jlimit (W * 6 / 10, W, juce::roundToInt ((d->userBounds.getHeight() - 90.0f) * (float) W / (float) H));
     }
+    setSize (w, juce::roundToInt ((double) w * H / W));
+    ready = true;
+}
+
+void TormentEditor::paint (juce::Graphics& g) { g.fillAll (pal::bgDeep); }
+
+void TormentEditor::resized()
+{
+    panel.setBounds (0, 0, TormentPanel::kW, TormentPanel::kH);
+    panel.setTransform (juce::AffineTransform::scale ((float) getWidth() / (float) TormentPanel::kW, (float) getHeight() / (float) TormentPanel::kH));
+    if (ready) proc.editorWidth.store (getWidth());
 }

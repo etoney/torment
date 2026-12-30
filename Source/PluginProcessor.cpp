@@ -457,6 +457,8 @@ void TormentProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     if (buffer.getNumChannels() == 1)
         for (int i = 0; i < numSamples; ++i) L[i] = 0.5f * (L[i] + R[i]);
+    outLevelL.store (std::max (outLevelL.load() * 0.8f, buffer.getMagnitude (0, 0, numSamples)));
+    outLevelR.store (std::max (outLevelR.load() * 0.8f, buffer.getMagnitude (std::min (1, buffer.getNumChannels() - 1), 0, numSamples)));
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch) buffer.clear (ch, 0, numSamples);
 }
 
@@ -509,6 +511,15 @@ void TormentProcessor::refreshUserPresets()
     names.sortNatural();
     const juce::ScopedLock sl (presetLock);
     userPresets = names;
+}
+
+void TormentProcessor::rescanUserPresets()
+{
+    const auto name = getProgramName (currentProgram);
+    refreshUserPresets();
+    if (getProgramName (currentProgram) == name) return;
+    currentProgram = juce::jlimit (0, getNumPrograms() - 1, currentProgram);
+    selectProgramByName (name);
 }
 
 juce::StringArray TormentProcessor::getUserPresetNames() const { const juce::ScopedLock sl (presetLock); return userPresets; }
@@ -623,6 +634,7 @@ void TormentProcessor::getStateInformation (juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     state.setProperty ("program", currentProgram, nullptr);
     state.setProperty ("programName", getProgramName (currentProgram), nullptr);
+    state.setProperty ("editorWidth", editorWidth.load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -634,6 +646,7 @@ void TormentProcessor::setStateInformation (const void* data, int sizeInBytes)
             auto vt = juce::ValueTree::fromXml (*xml);
             currentProgram = juce::jlimit (0, getNumPrograms() - 1, (int) vt.getProperty ("program", 0));
             const juce::String name = vt.getProperty ("programName", "");
+            editorWidth.store ((int) vt.getProperty ("editorWidth", 0));
             if (name.isNotEmpty()) selectProgramByName (name);   // user presets may have moved in the list
             const bool hasSeqOn = vt.getChildWithProperty ("id", "seqOn").isValid();   // ask first: replaceState adds missing params to vt
             apvts.replaceState (vt);
