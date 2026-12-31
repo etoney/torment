@@ -547,6 +547,15 @@ const juce::String TormentProcessor::getProgramName (int index)
 // and the plugin's own preset menu are the only things that change the preset now.
 void TormentProcessor::setCurrentProgram (int) {}
 
+// One jump per control, as a full gesture, so every host takes it and every dial follows
+static void setFromPreset (juce::RangedAudioParameter& rp, float norm)
+{
+    if (std::abs (rp.getValue() - norm) < 1.0e-7f) return;
+    rp.beginChangeGesture();
+    rp.setValueNotifyingHost (norm);
+    rp.endChangeGesture();
+}
+
 void TormentProcessor::loadProgram (int index)
 {
     if (! juce::isPositiveAndBelow (index, getNumPrograms())) return;
@@ -564,12 +573,12 @@ void TormentProcessor::loadProgram (int index)
             {
                 const auto id = rp->getParameterID();
                 const bool pattern = (id.startsWith ("gate") && id != "gateDepth" && id != "gateRate") || id.startsWith ("seq");
-                if (! pattern || seqPreset)
-                    rp->setValueNotifyingHost (rp->getDefaultValue());
+                float norm = rp->getDefaultValue();
+                bool inPreset = false;
+                for (auto& [pid, v] : presets()[(size_t) index].values)   // the last mention of a control wins
+                    if (id == pid) { norm = rp->convertTo0to1 (v); inPreset = true; }
+                if (inPreset || ! pattern || seqPreset) setFromPreset (*rp, norm);
             }
-        for (auto& [id, v] : presets()[(size_t) index].values)
-            if (auto* rp = apvts.getParameter (id))
-                rp->setValueNotifyingHost (rp->convertTo0to1 (v));
         return;
     }
 
@@ -584,7 +593,7 @@ void TormentProcessor::loadProgram (int index)
         {
             const auto child = tree.getChildWithProperty ("id", rp->getParameterID());
             const float v = child.isValid() ? (float) child.getProperty ("value") : rp->convertFrom0to1 (rp->getDefaultValue());
-            rp->setValueNotifyingHost (rp->convertTo0to1 (v));
+            setFromPreset (*rp, rp->convertTo0to1 (v));
         }
     if (! tree.getChildWithProperty ("id", "seqOn").isValid()) fixMissingSeqOn ({});
 }

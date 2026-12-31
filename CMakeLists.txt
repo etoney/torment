@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 # Must come BEFORE project(), or CMake ignores them: universal (Apple Silicon + Intel), macOS 11+
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
-project(TORMENT VERSION 2.0.0)
+project(TORMENT VERSION 2.0.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -105,3 +105,11 @@ juce_add_console_app(TormentStateTest PRODUCT_NAME "TormentStateTest")
 target_sources(TormentStateTest PRIVATE test/state_restore_test.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(TormentStateTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 "JucePlugin_VersionString=\"${PROJECT_VERSION}\"")
 target_link_libraries(TormentStateTest PRIVATE TormentAssets juce::juce_audio_utils juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+
+# Window check: preset menu and every control against every preset (Linux + Xvfb; not built in CI)
+juce_add_console_app(TormentWindowTest PRODUCT_NAME "TormentWindowTest")
+set_target_properties(TormentWindowTest PROPERTIES EXCLUDE_FROM_ALL TRUE)
+target_sources(TormentWindowTest PRIVATE test/window_test.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+target_compile_definitions(TormentWindowTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+    "JucePlugin_VersionString=\"${PROJECT_VERSION}\"" JucePlugin_Name="Torment")
+target_link_libraries(TormentWindowTest PRIVATE TormentAssets juce::juce_audio_utils juce::juce_dsp ${CMAKE_DL_LIBS} PUBLIC juce::juce_recommended_config_flags)

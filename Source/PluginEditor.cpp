@@ -583,7 +583,7 @@ TormentPanel::Knob* TormentPanel::makeKnob (const juce::String& id, const juce::
     k->slider.lookAndFeelChanged(); // rebuild the value box in our own style
     k->att = std::make_unique<Attach::SliderAttachment> (proc.apvts, id, k->slider);
     k->slider.setTooltip (knobTip (id));
-    k->slider.setTitle (text);
+    k->slider.setTitle (text); k->slider.setComponentID (id);
     if (auto* prm = proc.apvts.getParameter (id))
         k->slider.setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
     knobs.push_back (std::move (k));
@@ -946,7 +946,9 @@ void PresetMenu::showPopup()
                             .withMinimumWidth (getWidth()).withMaximumNumColumns (1).withStandardItemHeight (getHeight()),
                         [safe = juce::Component::SafePointer<PresetMenu> (this)] (int result)
                         {
-                            if (safe == nullptr || result == 0) return;
+                            if (safe == nullptr) return;
+                            safe->hidePopup(); // tells the ComboBox its list has closed; without this it never opens again
+                            if (result == 0) return;
                             if (result == safe->getSelectedId()) { if (safe->onPick) safe->onPick (result); }
                             else safe->setSelectedId (result, juce::sendNotificationSync);
                         });

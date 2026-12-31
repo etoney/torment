@@ -6,6 +6,10 @@ What changed in each release of Torment. castledangermusic.com reads this file: 
 - Under it, a few plain-language lines a musician would care about, one `- ` bullet each.
 - No build, CI or code chores, and nothing that isn't public yet.
 
+## 2.0.1 - 2026-12-31
+- The preset menu works every time. In 2.0.0 it opened once and then stayed shut until you reopened the window.
+- Loading a preset now moves each control in one clean step, so your DAW and the dials stay together.
+
 ## 2.0.0 - 2026-12-30
 - A new look: blood red, black and silver around the Castle Danger crest, with its own ring color for every sound and effect. It matches Possessed 2.0.
 - Every sound now has a fader, side by side, so you can see and stack the whole mix at a glance. The ring around the crest fills up with it.
